@@ -13,8 +13,8 @@ NIPPO_DIR = APP_DIR / "日報"
 SETTINGS  = DATA_DIR / "settings.json"
 CLAUDE    = Path(r"C:\Users\hirom\.local\bin\claude.exe")
 DESKTOP   = Path(r"C:\Users\hirom\OneDrive\Desktop")
-DESKTOP2  = Path.home() / "Desktop"
-DESKTOP_PATHS = [(DESKTOP, ""), (DESKTOP2, "2nd")]
+DESKTOP2  = Path(r"C:\Users\Public\Desktop")
+DESKTOP_PATHS = [(DESKTOP, ""), (DESKTOP2, "共有")]
 UI_HTML   = APP_DIR / "ui" / "index.html"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -439,7 +439,7 @@ if __name__ == "__main__":
         width=960,
         height=720,
         min_size=(720, 500),
-        background_color="#12103a",
+        background_color="#d8c8f5",
         easy_drag=False,
     )
     api.window = window
