@@ -43,6 +43,47 @@ def _should_skip(p: Path) -> bool:
         pass
     return False
 
+# ── パスのクリーニング ──────────────────────────────────────────────────────────
+def _clean_path(path: str) -> str:
+    """引用符・空白・環境変数を処理してパスを正規化する"""
+    p = path.strip()
+    for q_open, q_close in [('"', '"'), ("'", "'"),
+                             ('“', '”'), ('„', '”'),
+                             ('＂', '＂')]:
+        if len(p) >= 2 and p.startswith(q_open) and p.endswith(q_close):
+            p = p[len(q_open):-len(q_close)].strip()
+            break
+    return os.path.expandvars(p)
+
+def _migrate_settings_paths(d: dict) -> bool:
+    """settings に保存された引用符つきパスを修正する。変更があれば True を返す。"""
+    changed = False
+    path_map: dict = {}
+    new_items = []
+    for item in d.get("custom_items", []):
+        item = dict(item)
+        old = item.get("path", "")
+        new = _clean_path(old)
+        if new != old:
+            path_map[old] = new
+            changed = True
+        item["path"] = new
+        is_web = new.startswith("http://") or new.startswith("https://")
+        new_ext = "" if is_web else Path(new).suffix.lower()
+        if item.get("ext", "") != new_ext:
+            item["ext"] = new_ext
+            changed = True
+        new_items.append(item)
+    d["custom_items"] = new_items
+    new_pinned = []
+    for p in d.get("pinned", []):
+        np = path_map.get(p, p)
+        if np != p:
+            changed = True
+        new_pinned.append(np)
+    d["pinned"] = new_pinned
+    return changed
+
 # ── ICO 生成 ─────────────────────────────────────────────────────────────────
 def _ensure_ico():
     if ICO_PATH.exists():
@@ -159,15 +200,18 @@ def _load_settings() -> dict:
     if SETTINGS.exists():
         try:
             d = json.loads(SETTINGS.read_text(encoding="utf-8"))
+            if _migrate_settings_paths(d):
+                _save_settings(d)
             d["custom_items"] = [i for i in d.get("custom_items", [])
                                  if not _should_skip(Path(i["path"]))]
             d.setdefault("pinned", [])
             d["pinned"] = [x for x in d["pinned"] if not _should_skip(Path(x))]
             d.setdefault("recent_tasks", [])
+            d.setdefault("hidden_desktop", [])
             return d
         except Exception:
             pass
-    return {"custom_items": [], "pinned": [], "recent_tasks": []}
+    return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": []}
 
 def _save_settings(d: dict):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -397,9 +441,12 @@ class LauncherAPI:
     def get_items(self):
         desktop = get_desktop_items()
         custom  = self._settings.get("custom_items", [])
+        hidden  = set(self._settings.get("hidden_desktop", []))
         pinned  = set(self._settings.get("pinned", []))
         result  = []
         for it in desktop + custom:
+            if it.get("source") == "desktop" and it["path"] in hidden:
+                continue
             d = dict(it)
             d["pinned"] = d["path"] in pinned
             result.append(d)
@@ -416,26 +463,56 @@ class LauncherAPI:
             if path.startswith("http://") or path.startswith("https://"):
                 import webbrowser
                 webbrowser.open(path)
-            else:
-                os.startfile(path)
-            return "ok"
+                return json.dumps({"ok": True})
+            p = Path(path)
+            if not p.exists():
+                return json.dumps(
+                    {"error": f"ファイルが見つかりません:\n{path}"}, ensure_ascii=False)
+            os.startfile(str(p))
+            return json.dumps({"ok": True})
         except Exception as e:
-            return f"error: {e}"
+            return json.dumps({"error": str(e)}, ensure_ascii=False)
 
     def add_custom_item(self, label: str, path: str, is_web: bool = False):
-        item = {"label": label or Path(path).stem, "path": path,
-                "source": "custom", "badge": "", "is_dir": False,
-                "ext": "" if is_web else Path(path).suffix.lower(),
-                "custom_icon": False}
+        path   = _clean_path(path)
+        is_web = path.startswith("http://") or path.startswith("https://")
+        item   = {"label": label.strip() or Path(path).stem, "path": path,
+                  "source": "custom", "badge": "", "is_dir": False,
+                  "ext": "" if is_web else Path(path).suffix.lower(),
+                  "custom_icon": False}
         self._settings.setdefault("custom_items", []).append(item)
         _save_settings(self._settings)
         return "ok"
 
     def remove_item(self, path: str):
-        self._settings["custom_items"] = [
-            i for i in self._settings.get("custom_items", []) if i["path"] != path]
+        custom    = self._settings.get("custom_items", [])
+        was_custom = any(i["path"] == path for i in custom)
+        if was_custom:
+            self._settings["custom_items"] = [i for i in custom if i["path"] != path]
+        else:
+            hidden = self._settings.setdefault("hidden_desktop", [])
+            if path not in hidden:
+                hidden.append(path)
         _save_settings(self._settings)
         return "ok"
+
+    def browse_path(self) -> str:
+        try:
+            result = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False)
+            if result:
+                return json.dumps({"path": result[0]}, ensure_ascii=False)
+        except Exception as e:
+            return json.dumps({"path": None, "error": str(e)}, ensure_ascii=False)
+        return json.dumps({"path": None})
+
+    def browse_folder(self) -> str:
+        try:
+            result = self.window.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+            if result:
+                return json.dumps({"path": result[0]}, ensure_ascii=False)
+        except Exception as e:
+            return json.dumps({"path": None, "error": str(e)}, ensure_ascii=False)
+        return json.dumps({"path": None})
 
     def toggle_favorite(self, path: str):
         pinned = self._settings.setdefault("pinned", [])

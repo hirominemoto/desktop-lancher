@@ -288,6 +288,116 @@ class TestHiddenFilter(unittest.TestCase):
         self.assertEqual(settings["pinned"][0], "C:\\normal.txt")
 
 
+class TestPathCleaning(unittest.TestCase):
+    """_clean_path と _migrate_settings_paths のテスト"""
+
+    def setUp(self):
+        import main as _m
+        self.clean = _m._clean_path
+        self.migrate = _m._migrate_settings_paths
+
+    def test_double_quote_stripped(self):
+        raw = '"C:\\Users\\hirom\\Desktop\\file.xlsx"'
+        self.assertEqual(self.clean(raw), 'C:\\Users\\hirom\\Desktop\\file.xlsx')
+
+    def test_single_quote_stripped(self):
+        raw = "'C:\\Users\\hirom\\Desktop\\file.xlsx'"
+        self.assertEqual(self.clean(raw), 'C:\\Users\\hirom\\Desktop\\file.xlsx')
+
+    def test_whitespace_stripped(self):
+        raw = '  C:\\Users\\hirom\\Desktop\\file.xlsx  '
+        self.assertEqual(self.clean(raw), 'C:\\Users\\hirom\\Desktop\\file.xlsx')
+
+    def test_no_quotes_unchanged(self):
+        raw = 'C:\\Users\\hirom\\Desktop\\file.xlsx'
+        self.assertEqual(self.clean(raw), raw)
+
+    def test_url_unchanged(self):
+        raw = 'https://example.com/page'
+        self.assertEqual(self.clean(raw), raw)
+
+    def test_migrate_fixes_quoted_paths(self):
+        d = {
+            "custom_items": [
+                {"label": "Excel", "path": '"C:\\test\\file.xlsx"',
+                 "ext": '.xlsx"', "source": "custom",
+                 "badge": "", "is_dir": False, "custom_icon": False},
+            ],
+            "pinned": ['"C:\\test\\file.xlsx"'],
+            "recent_tasks": [],
+        }
+        changed = self.migrate(d)
+        self.assertTrue(changed)
+        self.assertEqual(d["custom_items"][0]["path"], "C:\\test\\file.xlsx")
+        self.assertEqual(d["custom_items"][0]["ext"], ".xlsx")
+        self.assertEqual(d["pinned"][0], "C:\\test\\file.xlsx")
+
+    def test_migrate_no_change_when_clean(self):
+        d = {
+            "custom_items": [
+                {"label": "File", "path": "C:\\test\\file.xlsx",
+                 "ext": ".xlsx", "source": "custom",
+                 "badge": "", "is_dir": False, "custom_icon": False},
+            ],
+            "pinned": [],
+            "recent_tasks": [],
+        }
+        changed = self.migrate(d)
+        self.assertFalse(changed)
+
+
+class TestItemDelete(unittest.TestCase):
+    """remove_item のカスタム削除 / デスクトップ非表示テスト"""
+
+    def setUp(self):
+        import main as _m
+        self.m = _m
+
+    def _make_api(self, settings):
+        api = self.m.LauncherAPI.__new__(self.m.LauncherAPI)
+        api._settings = settings
+        return api
+
+    def test_custom_item_removed(self):
+        settings = {
+            "custom_items": [
+                {"label": "A", "path": "C:\\a.txt", "source": "custom"},
+                {"label": "B", "path": "C:\\b.txt", "source": "custom"},
+            ],
+            "pinned": [], "hidden_desktop": [],
+        }
+        import unittest.mock as mock
+        with mock.patch.object(self.m, '_save_settings'):
+            api = self._make_api(settings)
+            api.remove_item("C:\\a.txt")
+        self.assertEqual(len(settings["custom_items"]), 1)
+        self.assertEqual(settings["custom_items"][0]["path"], "C:\\b.txt")
+
+    def test_desktop_item_added_to_hidden(self):
+        settings = {
+            "custom_items": [],
+            "pinned": [], "hidden_desktop": [],
+        }
+        import unittest.mock as mock
+        with mock.patch.object(self.m, '_save_settings'):
+            api = self._make_api(settings)
+            api.remove_item("C:\\Users\\Public\\Desktop\\shortcut.lnk")
+        self.assertIn("C:\\Users\\Public\\Desktop\\shortcut.lnk",
+                      settings["hidden_desktop"])
+
+    def test_desktop_item_not_duplicated_in_hidden(self):
+        path = "C:\\Users\\Public\\Desktop\\shortcut.lnk"
+        settings = {
+            "custom_items": [],
+            "pinned": [], "hidden_desktop": [path],
+        }
+        import unittest.mock as mock
+        with mock.patch.object(self.m, '_save_settings'):
+            api = self._make_api(settings)
+            api.remove_item(path)
+        self.assertEqual(settings["hidden_desktop"].count(path), 1)
+
+
 class TestDefaultHotkey(unittest.TestCase):
     def test_default_hotkey_not_ctrl_alt_space(self):
         """デフォルトホットキーは Claude デスクトップアプリと競合しない"""

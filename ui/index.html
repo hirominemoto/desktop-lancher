@@ -344,7 +344,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <div id="ctx">
   <div class="ctx-i" onclick="cOpen()">🚀 開く</div>
   <div class="ctx-i" onclick="cFav()">★ お気に入り切り替え</div>
-  <div class="ctx-i red" onclick="cDel()">✕ 削除</div>
+  <div class="ctx-i red" onclick="cDel()">✕ ランチャーから外す</div>
 </div>
 
 <!-- Add dialog -->
@@ -352,7 +352,12 @@ table.rec td.hl{color:var(--text);font-weight:600}
   <div class="dlg">
     <h3>アイテムを追加</h3>
     <input id="add-label" type="text" placeholder="表示名（省略可）">
-    <input id="add-path"  type="text" placeholder="ファイルパスまたは URL">
+    <div style="display:flex;gap:6px;margin-bottom:9px;align-items:center">
+      <input id="add-path" type="text" placeholder="ファイルパスまたは URL"
+             style="flex:1;margin-bottom:0">
+      <button class="mini-btn" onclick="browseFile()" title="ファイルを参照">📂</button>
+      <button class="mini-btn" onclick="browseFolder()" title="フォルダを参照">📁</button>
+    </div>
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeAdd()">キャンセル</button>
       <button class="btn-p" onclick="confirmAdd()">追加</button>
@@ -607,7 +612,6 @@ function rerender(){
 }
 
 function tileHtml(it, idx, fav){
-  const ep = it.path.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
   const ep2 = esc(it.path);
   const color = tileColor(it, idx);
   const emoji = tileEmoji(it);
@@ -615,13 +619,12 @@ function tileHtml(it, idx, fav){
   const badge = it.badge ? `<div class="tile-badge">${esc(it.badge)}</div>` : '';
   return `<div class="tile${fav?' fav':''}" data-p="${ep2}"
     style="--tc:${color}"
-    ondblclick="openIt('${ep}')"
-    onclick="openIt('${ep}')"
-    oncontextmenu="showCtx(event,'${ep}')">
+    onclick="openIt(this.dataset.p)"
+    oncontextmenu="showCtx(event,this.dataset.p)">
     ${star}${badge}
     <div class="tile-icon">${emoji}</div>
     <div class="tile-name">${esc(it.label)}</div>
-    <div class="tile-menu" onclick="showCtx(event,'${ep}')">⋮</div>
+    <div class="tile-menu" onclick="event.stopPropagation();showCtx(event,this.closest('.tile').dataset.p)">⋮</div>
   </div>`;
 }
 
@@ -635,7 +638,12 @@ function setFilter(f, el){
 // ═══════════════════════════════════════════════════════════
 //  Item actions
 // ═══════════════════════════════════════════════════════════
-async function openIt(path){ await api().open_item(path); }
+async function openIt(path){
+  try {
+    const r = JSON.parse(await api().open_item(path));
+    if (r && r.error) toast('⚠ ' + r.error);
+  } catch(e) {}
+}
 
 function showCtx(e, path){
   e.preventDefault(); e.stopPropagation();
@@ -675,6 +683,30 @@ async function confirmAdd(){
   const isWeb=path.startsWith('http');
   await api().add_custom_item(label, path, isWeb);
   closeAdd(); await loadItems();
+}
+
+async function browseFile(){
+  try {
+    const r = JSON.parse(await api().browse_path());
+    if (r.path) {
+      document.getElementById('add-path').value = r.path;
+      if (!document.getElementById('add-label').value.trim()) {
+        const name = r.path.split(/[\\/]/).pop();
+        document.getElementById('add-label').value = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
+      }
+    }
+  } catch(e) {}
+}
+
+async function browseFolder(){
+  try {
+    const r = JSON.parse(await api().browse_folder());
+    if (r.path) {
+      document.getElementById('add-path').value = r.path;
+      if (!document.getElementById('add-label').value.trim())
+        document.getElementById('add-label').value = r.path.split(/[\\/]/).pop();
+    }
+  } catch(e) {}
 }
 
 // ═══════════════════════════════════════════════════════════
