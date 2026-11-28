@@ -1,0 +1,21 @@
+# 個人データ・ログ（コミットしない）
+data/
+日報/
+*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.pyo
+*.egg-info/
+dist/
+build/
+.env
+venv/
+.venv/
+
+# Windows
+Thumbs.db
+desktop.ini
+*.lnk
