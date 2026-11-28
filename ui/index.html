@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>デスクトップランチャー</title>
+<style>
+:root {
+  --bg1: #12103a; --bg2: #2d1b69; --bg3: #1a1035;
+  --glass: rgba(255,255,255,0.07);
+  --glass-b: rgba(255,255,255,0.11);
+  --glass-s: 0 8px 32px rgba(0,0,0,0.35);
+  --r-panel: 20px; --r-tile: 14px;
+  --accent: #7c6af7; --accent2: #a89af7;
+  --text: rgba(255,255,255,0.93); --muted: rgba(255,255,255,0.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden;user-select:none}
+body{
+  font-family:"Yu Gothic UI","游ゴシック UI","Meiryo UI",sans-serif;
+  background: radial-gradient(ellipse at 70% 10%, #3b2080 0%, #1a1035 50%, #0d0a2e 100%);
+  color:var(--text);
+  position:relative;
+}
+/* Background blobs */
+body::before{content:"";position:fixed;width:500px;height:500px;border-radius:50%;
+  background:radial-gradient(circle,rgba(124,106,247,.18) 0%,transparent 70%);
+  top:-180px;right:-150px;pointer-events:none;z-index:0}
+body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%;
+  background:radial-gradient(circle,rgba(236,72,153,.12) 0%,transparent 70%);
+  bottom:-80px;left:-80px;pointer-events:none;z-index:0}
+
+#app{
+  position:relative;z-index:1;
+  display:flex;flex-direction:column;
+  height:100vh;padding:14px;gap:10px;
+}
+
+/* ── TIMER PANEL ─────────────────────────────────────── */
+#timer-panel{
+  background:var(--glass);border:1px solid var(--glass-b);
+  border-radius:var(--r-panel);
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
+  box-shadow:var(--glass-s);
+  padding:16px 20px;
+  display:flex;align-items:center;gap:20px;
+  flex-shrink:0;
+}
+
+.clock-area{flex:0 0 auto;text-align:center;min-width:150px}
+#timer-display{
+  font-size:52px;font-weight:200;letter-spacing:-2px;
+  color:#fff;font-variant-numeric:tabular-nums;line-height:1;
+  text-shadow:0 0 40px rgba(168,154,247,.6);
+  font-family:"Segoe UI","Yu Gothic UI",sans-serif;
+}
+#timer-task-name{
+  font-size:11px;color:var(--muted);margin-top:3px;
+  max-width:148px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  text-align:center;
+}
+
+/* dial button */
+.dial-wrap{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px}
+#dial-btn{
+  width:60px;height:60px;border-radius:50%;border:none;cursor:pointer;
+  background:radial-gradient(circle at 38% 32%,#9c8ef7,#5540e8);
+  box-shadow:0 4px 20px rgba(85,64,232,.5),inset 0 1px 2px rgba(255,255,255,.25);
+  font-size:20px;color:#fff;display:flex;align-items:center;justify-content:center;
+  transition:transform .15s,box-shadow .15s;position:relative;
+  outline:none;
+}
+#dial-btn::before{
+  content:"";position:absolute;inset:3px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.18);
+}
+#dial-btn:hover{transform:scale(1.08);box-shadow:0 6px 28px rgba(85,64,232,.7),inset 0 1px 2px rgba(255,255,255,.25)}
+#dial-btn.stop{background:radial-gradient(circle at 38% 32%,#f88,#e82255);box-shadow:0 4px 20px rgba(232,34,85,.5),inset 0 1px 2px rgba(255,255,255,.25)}
+#dial-btn.stop:hover{box-shadow:0 6px 28px rgba(232,34,85,.7),inset 0 1px 2px rgba(255,255,255,.25)}
+
+/* timer right side */
+.timer-right{flex:1;display:flex;flex-direction:column;gap:8px}
+.task-row{display:flex;gap:8px;align-items:center}
+#task-input{
+  flex:1;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13);
+  border-radius:10px;padding:7px 11px;color:#fff;font-size:14px;font-family:inherit;
+  outline:none;transition:border-color .15s,background .15s;
+}
+#task-input:focus{border-color:var(--accent2);background:rgba(255,255,255,.11)}
+#task-input::placeholder{color:rgba(255,255,255,.3)}
+
+.timer-bottom{display:flex;justify-content:space-between;align-items:center}
+.stats-row{display:flex;gap:10px}
+.stat{
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);
+  border-radius:8px;padding:3px 10px;font-size:11px;color:var(--muted);
+}
+.stat b{color:#fff;font-weight:600}
+.action-row{display:flex;gap:5px}
+.mini-btn{
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
+  border-radius:8px;padding:5px 10px;color:#fff;cursor:pointer;font-size:12px;
+  font-family:inherit;transition:background .15s;white-space:nowrap;
+}
+.mini-btn:hover{background:rgba(255,255,255,.14)}
+
+/* ── LAUNCHER PANEL ──────────────────────────────────── */
+#launcher-panel{
+  flex:1;
+  background:var(--glass);border:1px solid var(--glass-b);
+  border-radius:var(--r-panel);
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
+  box-shadow:var(--glass-s);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.launcher-header{padding:14px 18px 10px;flex-shrink:0}
+.search-row{display:flex;gap:8px;margin-bottom:10px}
+#search-input{
+  flex:1;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13);
+  border-radius:10px;padding:7px 12px;color:#fff;font-size:13px;font-family:inherit;outline:none;
+}
+#search-input:focus{border-color:var(--accent2);background:rgba(255,255,255,.11)}
+#search-input::placeholder{color:rgba(255,255,255,.3)}
+.add-btn{
+  background:rgba(124,106,247,.2);border:1px solid rgba(124,106,247,.35);
+  border-radius:10px;padding:7px 13px;color:#fff;cursor:pointer;font-size:12px;
+  font-family:inherit;transition:background .15s;white-space:nowrap;
+}
+.add-btn:hover{background:rgba(124,106,247,.38)}
+
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.chip{
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);
+  border-radius:16px;padding:3px 11px;font-size:11px;color:var(--muted);
+  cursor:pointer;transition:all .13s;
+}
+.chip:hover,.chip.on{
+  background:rgba(124,106,247,.22);border-color:rgba(124,106,247,.45);color:#fff;
+}
+
+/* ── GRID ─────────────────────────────────────────────── */
+#grid{
+  flex:1;overflow-y:auto;padding:4px 18px 14px;
+}
+#grid::-webkit-scrollbar{width:3px}
+#grid::-webkit-scrollbar-track{background:transparent}
+#grid::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:2px}
+
+.sec-label{
+  font-size:10px;color:var(--muted);letter-spacing:.5px;text-transform:uppercase;
+  margin:10px 0 7px;
+}
+
+.fav-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:9px;
+  margin-bottom:8px;
+}
+.main-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:7px;
+}
+
+/* ── TILE ─────────────────────────────────────────────── */
+.tile{
+  --tc:#e0f2fe;
+  background:var(--tc);border-radius:var(--r-tile);
+  border:1px solid rgba(255,255,255,.45);
+  box-shadow:0 2px 10px rgba(0,0,0,.12);
+  padding:11px 8px 9px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:5px;
+  transition:transform .15s,box-shadow .15s;position:relative;
+  aspect-ratio:1;overflow:hidden;
+}
+.tile.fav{aspect-ratio:auto;padding:14px 10px 11px;min-height:96px}
+.tile:hover{transform:translateY(-2px) scale(1.04);box-shadow:0 6px 22px rgba(0,0,0,.2)}
+.tile:active{transform:scale(.97)}
+
+.tile-icon{font-size:26px;line-height:1;flex-shrink:0;position:relative;z-index:1}
+.tile.fav .tile-icon{font-size:34px}
+.tile-icon img{width:26px;height:26px;object-fit:contain;image-rendering:auto}
+.tile.fav .tile-icon img{width:34px;height:34px}
+
+.tile-name{
+  font-size:10px;font-weight:700;text-align:center;
+  color:rgba(0,0,0,.72);line-height:1.25;
+  max-width:100%;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  position:relative;z-index:1;
+}
+.tile.fav .tile-name{font-size:11px;-webkit-line-clamp:2}
+
+.tile-badge{
+  position:absolute;top:4px;left:5px;font-size:8px;
+  background:rgba(0,0,0,.18);border-radius:4px;padding:1px 4px;color:rgba(0,0,0,.55);
+}
+.tile-star{
+  position:absolute;top:3px;right:5px;font-size:11px;color:rgba(255,180,0,.85);
+}
+.tile-menu{
+  position:absolute;bottom:3px;right:4px;width:16px;height:16px;border-radius:50%;
+  background:rgba(0,0,0,.12);display:none;align-items:center;justify-content:center;
+  font-size:9px;color:rgba(0,0,0,.45);cursor:pointer;z-index:2;
+}
+.tile:hover .tile-menu{display:flex}
+
+/* skeleton */
+.skel{
+  background:rgba(255,255,255,.04);border-radius:var(--r-tile);
+  aspect-ratio:1;animation:sk 1.4s infinite;
+}
+@keyframes sk{0%,100%{opacity:.4}50%{opacity:.7}}
+
+/* ── CONTEXT MENU ─────────────────────────────────────── */
+#ctx{
+  position:fixed;background:rgba(22,20,52,.97);
+  border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:5px;
+  z-index:900;box-shadow:0 8px 32px rgba(0,0,0,.45);display:none;min-width:140px;
+}
+#ctx.on{display:block}
+.ctx-i{
+  padding:7px 13px;border-radius:8px;cursor:pointer;font-size:12px;
+  color:rgba(255,255,255,.85);white-space:nowrap;
+}
+.ctx-i:hover{background:rgba(255,255,255,.09)}
+.ctx-i.red{color:#f87171}
+
+/* ── DIALOGS ──────────────────────────────────────────── */
+.overlay{
+  position:fixed;inset:0;background:rgba(0,0,0,.52);
+  backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;z-index:800;
+}
+.dlg{
+  background:rgba(18,16,52,.97);border:1px solid rgba(255,255,255,.13);
+  border-radius:20px;padding:26px;min-width:340px;max-width:94vw;
+  box-shadow:0 20px 60px rgba(0,0,0,.55);
+}
+.dlg h3{font-size:16px;margin-bottom:14px;color:#fff}
+.dlg input,.dlg textarea{
+  width:100%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13);
+  border-radius:10px;padding:9px 11px;color:#fff;font-size:13px;font-family:inherit;
+  outline:none;margin-bottom:9px;
+}
+.dlg textarea{min-height:140px;resize:vertical}
+.dlg-btns{display:flex;gap:7px;justify-content:flex-end;margin-top:14px}
+.btn-p{
+  background:rgba(124,106,247,.8);border:none;border-radius:10px;
+  padding:7px 18px;color:#fff;font-size:13px;cursor:pointer;font-family:inherit;
+}
+.btn-p:hover{background:#7c6af7}
+.btn-c{
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13);
+  border-radius:10px;padding:7px 18px;color:#fff;font-size:13px;cursor:pointer;font-family:inherit;
+}
+.btn-c:hover{background:rgba(255,255,255,.14)}
+
+table.rec{width:100%;border-collapse:collapse;font-size:12px}
+table.rec th{
+  color:rgba(255,255,255,.45);font-size:10px;letter-spacing:.3px;
+  border-bottom:1px solid rgba(255,255,255,.08);padding:3px 5px;text-align:left;font-weight:400;
+}
+table.rec td{padding:5px 5px;border-bottom:1px solid rgba(255,255,255,.04);color:rgba(255,255,255,.75)}
+table.rec td.hl{color:#fff;font-weight:600}
+
+/* ── TOAST ────────────────────────────────────────────── */
+#toast{
+  position:fixed;bottom:16px;right:16px;
+  background:rgba(22,20,52,.95);border:1px solid rgba(255,255,255,.13);
+  border-radius:10px;padding:8px 14px;font-size:12px;color:#fff;
+  box-shadow:0 4px 20px rgba(0,0,0,.35);
+  opacity:0;pointer-events:none;transition:opacity .25s;z-index:950;
+}
+#toast.on{opacity:1}
+
+/* ── LOADING ──────────────────────────────────────────── */
+#loading{
+  position:fixed;inset:0;background:rgba(13,10,46,.9);
+  display:flex;align-items:center;justify-content:center;z-index:999;
+}
+.spinner{
+  width:36px;height:36px;border:3px solid rgba(124,106,247,.3);
+  border-top-color:var(--accent);border-radius:50%;
+  animation:spin .8s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+
+<div id="loading"><div class="spinner"></div></div>
+
+<div id="app" style="display:none">
+  <!-- ── Timer Panel ── -->
+  <div id="timer-panel">
+    <div class="clock-area">
+      <div id="timer-display">0:00</div>
+      <div id="timer-task-name">—</div>
+    </div>
+    <div class="dial-wrap">
+      <button id="dial-btn" onclick="toggleTimer()">▶</button>
+    </div>
+    <div class="timer-right">
+      <div class="task-row">
+        <input id="task-input" type="text" placeholder="タスク名…"
+               list="recents" autocomplete="off"
+               onkeydown="if(event.key==='Enter')toggleTimer()">
+        <datalist id="recents"></datalist>
+      </div>
+      <div class="timer-bottom">
+        <div class="stats-row">
+          <div class="stat">今日合計 <b id="total-min">0分</b></div>
+        </div>
+        <div class="action-row">
+          <button class="mini-btn" onclick="showRecords()">📋 記録</button>
+          <button class="mini-btn" onclick="makeNippo()">📝 日報</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Launcher Panel ── -->
+  <div id="launcher-panel">
+    <div class="launcher-header">
+      <div class="search-row">
+        <input id="search-input" type="text" placeholder="🔍  検索…" oninput="rerender()">
+        <button class="add-btn" onclick="showAdd()">＋ 追加</button>
+      </div>
+      <div class="chips">
+        <span class="chip on" data-f="all"  onclick="setFilter('all',this)">すべて</span>
+        <span class="chip"    data-f="fav"  onclick="setFilter('fav',this)">★ お気に入り</span>
+        <span class="chip"    data-f="app"  onclick="setFilter('app',this)">アプリ</span>
+        <span class="chip"    data-f="dir"  onclick="setFilter('dir',this)">フォルダ</span>
+        <span class="chip"    data-f="file" onclick="setFilter('file',this)">ファイル</span>
+        <span class="chip"    data-f="web"  onclick="setFilter('web',this)">Web</span>
+      </div>
+    </div>
+    <div id="grid"></div>
+  </div>
+</div>
+
+<!-- Context menu -->
+<div id="ctx">
+  <div class="ctx-i" onclick="cOpen()">🚀 開く</div>
+  <div class="ctx-i" onclick="cFav()">★ お気に入り切り替え</div>
+  <div class="ctx-i red" onclick="cDel()">✕ 削除</div>
+</div>
+
+<!-- Add dialog -->
+<div class="overlay" id="add-dlg" style="display:none" onclick="if(event.target===this)closeAdd()">
+  <div class="dlg">
+    <h3>アイテムを追加</h3>
+    <input id="add-label" type="text" placeholder="表示名（省略可）">
+    <input id="add-path"  type="text" placeholder="ファイルパスまたは URL">
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeAdd()">キャンセル</button>
+      <button class="btn-p" onclick="confirmAdd()">追加</button>
+    </div>
+  </div>
+</div>
+
+<!-- Records dialog -->
+<div class="overlay" id="rec-dlg" style="display:none" onclick="if(event.target===this)closeRec()">
+  <div class="dlg" style="max-width:580px;width:90vw">
+    <h3>📋 本日の作業記録</h3>
+    <div id="rec-body" style="max-height:280px;overflow-y:auto;margin-bottom:4px"></div>
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeRec()">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- Nippo dialog -->
+<div class="overlay" id="nip-dlg" style="display:none" onclick="if(event.target===this)closeNip()">
+  <div class="dlg" style="max-width:580px;width:90vw">
+    <h3>📝 日報</h3>
+    <textarea id="nip-body" readonly></textarea>
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeNip()">閉じる</button>
+      <button class="btn-p" onclick="copyNip()">📋 コピー</button>
+    </div>
+  </div>
+</div>
+
+<!-- Unfinished dialog -->
+<div class="overlay" id="uf-dlg" style="display:none">
+  <div class="dlg">
+    <h3>⚠️ 前回の未完了記録</h3>
+    <p id="uf-desc" style="color:rgba(255,255,255,.65);font-size:13px;margin-bottom:14px"></p>
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="handleUF('ignore')">無視</button>
+      <button class="btn-p" onclick="handleUF('close')">今閉じる</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  State
+// ═══════════════════════════════════════════════════════════
+let items = [], iconCache = {}, filter = 'all', ctxPath = null, timerOn = false;
+
+const PASTEL = ['#c8f5e8','#fef9c3','#ede9fe','#e0f2fe','#fce7f3','#ffedd5','#d1fae5','#dbeafe'];
+const EXT_C = {
+  '.xlsx':'#c8f5e8','.xls':'#c8f5e8','.csv':'#c8f5e8',
+  '.docx':'#dbeafe','.doc':'#dbeafe',
+  '.pptx':'#ffedd5','.ppt':'#ffedd5',
+  '.pdf':'#fce7f3',
+  '.py':'#c8f5e8','.js':'#fef9c3','.ts':'#dbeafe',
+  '.html':'#ffedd5','.css':'#ede9fe',
+  '.mp4':'#fce7f3','.mov':'#fce7f3','.avi':'#fce7f3',
+  '.png':'#e0f2fe','.jpg':'#e0f2fe','.jpeg':'#e0f2fe','.gif':'#e0f2fe',
+  '.zip':'#ede9fe','.7z':'#ede9fe','.rar':'#ede9fe',
+  '.exe':'#ffedd5','.bat':'#ffedd5','.cmd':'#ffedd5',
+  '.lnk':'#ede9fe',
+};
+const EXT_E = {
+  '.xlsx':'📊','.xls':'📊','.csv':'📊',
+  '.docx':'📄','.doc':'📄',
+  '.pptx':'📊','.ppt':'📊',
+  '.pdf':'📕',
+  '.py':'🐍','.js':'📜','.ts':'📜',
+  '.html':'🌐','.css':'🎨',
+  '.mp4':'🎬','.mov':'🎬','.avi':'🎬',
+  '.png':'🖼','.jpg':'🖼','.jpeg':'🖼','.gif':'🖼',
+  '.zip':'📦','.7z':'📦','.rar':'📦',
+  '.exe':'⚙️','.bat':'⚙️','.cmd':'⚙️','.lnk':'🔗',
+};
+
+function tileColor(it, idx){
+  if(it.is_dir) return '#e0f2fe';
+  if(it.path && (it.path.startsWith('http://')||it.path.startsWith('https://'))) return '#fce7f3';
+  return EXT_C[it.ext] || PASTEL[idx % PASTEL.length];
+}
+function tileEmoji(it){
+  if(it.is_dir) return '📁';
+  if(it.path && (it.path.startsWith('http://')||it.path.startsWith('https://'))) return '🌐';
+  return EXT_E[it.ext] || '📄';
+}
+function lighten(hex, f){
+  const r=parseInt(hex.slice(1,3),16), g=parseInt(hex.slice(3,5),16), b=parseInt(hex.slice(5,7),16);
+  return `rgb(${Math.round(r+(255-r)*f)},${Math.round(g+(255-g)*f)},${Math.round(b+(255-b)*f)})`;
+}
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;') }
+
+// ═══════════════════════════════════════════════════════════
+//  Boot
+// ═══════════════════════════════════════════════════════════
+async function waitApi(){
+  return new Promise(res=>{
+    if(window.pywebview && window.pywebview.api){ res(); return; }
+    window.addEventListener('pywebviewready', res, {once:true});
+    // fallback poll
+    let t = setInterval(()=>{ if(window.pywebview && window.pywebview.api){ clearInterval(t); res(); }}, 80);
+  });
+}
+
+// initApp は Python の loaded イベント (_on_loaded) からのみ呼ばれる
+async function initApp(){
+  if(initApp._ran) return;
+  initApp._ran = true;
+  try {
+  // Unfinished record check
+  const uf = JSON.parse(await api().get_unfinished());
+  if(uf.found){
+    document.getElementById('uf-desc').textContent =
+      `「${uf.record['タスク']}」(開始: ${uf.record['開始']}) が未完了です。`;
+    show('uf-dlg');
+  }
+
+  // Recent tasks
+  const rec = JSON.parse(await api().get_recent_tasks());
+  const dl = document.getElementById('recents');
+  rec.forEach(t=>{ const o=document.createElement('option'); o.value=t; dl.appendChild(o); });
+
+  await loadItems();
+
+  document.getElementById('loading').style.display='none';
+  document.getElementById('app').style.display='flex';
+
+  setInterval(pollTimer, 1000);
+  } catch(err) {
+    // エラーでもUIを表示する
+    document.getElementById('loading').style.display='none';
+    document.getElementById('app').style.display='flex';
+    document.getElementById('grid').innerHTML =
+      `<div style="padding:20px;color:#f87171;font-size:13px">初期化エラー: ${err.message||err}</div>`;
+  }
+}
+
+function api(){ return window.pywebview.api; }
+
+// ═══════════════════════════════════════════════════════════
+//  Items
+// ═══════════════════════════════════════════════════════════
+async function loadItems(){
+  const grid = document.getElementById('grid');
+  grid.innerHTML = Array.from({length:16},()=>'<div class="skel"></div>').join('');
+  const data = JSON.parse(await api().get_items());
+  items = data;
+  rerender();
+  loadIcons(data);
+}
+
+async function loadIcons(list){
+  for(const it of list){
+    if(iconCache[it.path]||!it.path||it.path.startsWith('http')) continue;
+    try{
+      const r = JSON.parse(await api().get_icon(it.path));
+      if(r.icon){
+        iconCache[it.path] = r;
+        const el = document.querySelector(`[data-p="${CSS.escape(it.path)}"] .tile-icon`);
+        if(el) applyIcon(el, it, r);
+      }
+    }catch(e){}
+  }
+}
+
+function applyIcon(iconEl, it, r){
+  iconEl.innerHTML = `<img src="data:image/png;base64,${r.icon}" alt="">`;
+  if(r.color){
+    const tile = iconEl.closest('.tile');
+    if(tile) tile.style.setProperty('--tc', lighten(r.color, .68));
+  }
+}
+
+function filtered(){
+  const q = (document.getElementById('search-input').value||'').toLowerCase();
+  return items.filter(it=>{
+    if(filter==='fav'  && !it.pinned) return false;
+    if(filter==='app'  && !['.exe','.lnk','.bat','.cmd'].includes(it.ext)) return false;
+    if(filter==='dir'  && !it.is_dir) return false;
+    if(filter==='file' && (it.is_dir||it.path?.startsWith('http')||['.exe','.lnk','.bat','.cmd'].includes(it.ext))) return false;
+    if(filter==='web'  && !it.path?.startsWith('http')) return false;
+    if(q && !it.label.toLowerCase().includes(q) && !it.path.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function rerender(){
+  const list = filtered();
+  const favs  = list.filter(i=>i.pinned);
+  const others = list.filter(i=>!i.pinned);
+  let html='';
+
+  if(favs.length){
+    html += `<div class="sec-label">★ お気に入り</div><div class="fav-grid">`;
+    favs.forEach((it,i)=>{ html+=tileHtml(it,i,true); });
+    html += '</div>';
+  }
+  if(others.length){
+    if(favs.length) html += `<div class="sec-label">アイテム</div>`;
+    html += `<div class="main-grid">`;
+    others.forEach((it,i)=>{ html+=tileHtml(it,i,false); });
+    html += '</div>';
+  }
+  if(!list.length){
+    html='<div style="text-align:center;padding:36px;color:rgba(255,255,255,.25);font-size:13px">アイテムが見つかりません</div>';
+  }
+
+  document.getElementById('grid').innerHTML=html;
+
+  // Restore cached icons
+  items.forEach(it=>{
+    if(!iconCache[it.path]) return;
+    const el=document.querySelector(`[data-p="${CSS.escape(it.path)}"] .tile-icon`);
+    if(el) applyIcon(el, it, iconCache[it.path]);
+  });
+}
+
+function tileHtml(it, idx, fav){
+  const ep = it.path.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+  const ep2 = esc(it.path);
+  const color = tileColor(it, idx);
+  const emoji = tileEmoji(it);
+  const star = it.pinned ? '<div class="tile-star">★</div>' : '';
+  const badge = it.badge ? `<div class="tile-badge">${esc(it.badge)}</div>` : '';
+  return `<div class="tile${fav?' fav':''}" data-p="${ep2}"
+    style="--tc:${color}"
+    ondblclick="openIt('${ep}')"
+    onclick="openIt('${ep}')"
+    oncontextmenu="showCtx(event,'${ep}')">
+    ${star}${badge}
+    <div class="tile-icon">${emoji}</div>
+    <div class="tile-name">${esc(it.label)}</div>
+    <div class="tile-menu" onclick="showCtx(event,'${ep}')">⋮</div>
+  </div>`;
+}
+
+function setFilter(f, el){
+  filter=f;
+  document.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));
+  el.classList.add('on');
+  rerender();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  Item actions
+// ═══════════════════════════════════════════════════════════
+async function openIt(path){ await api().open_item(path); }
+
+function showCtx(e, path){
+  e.preventDefault(); e.stopPropagation();
+  ctxPath=path;
+  const c=document.getElementById('ctx');
+  c.style.left=e.clientX+'px'; c.style.top=e.clientY+'px';
+  c.classList.add('on');
+}
+document.addEventListener('click',()=>document.getElementById('ctx').classList.remove('on'));
+
+function cOpen(){ if(ctxPath) openIt(ctxPath); }
+
+async function cFav(){
+  if(!ctxPath) return;
+  await api().toggle_favorite(ctxPath);
+  const it=items.find(i=>i.path===ctxPath);
+  if(it){ it.pinned=!it.pinned; rerender(); }
+}
+
+async function cDel(){
+  if(!ctxPath) return;
+  await api().remove_item(ctxPath);
+  items=items.filter(i=>i.path!==ctxPath);
+  rerender(); ctxPath=null;
+}
+
+function showAdd(){ show('add-dlg'); document.getElementById('add-label').focus(); }
+function closeAdd(){
+  hide('add-dlg');
+  document.getElementById('add-label').value='';
+  document.getElementById('add-path').value='';
+}
+async function confirmAdd(){
+  const label=document.getElementById('add-label').value.trim();
+  const path=document.getElementById('add-path').value.trim();
+  if(!path) return;
+  const isWeb=path.startsWith('http');
+  await api().add_custom_item(label, path, isWeb);
+  closeAdd(); await loadItems();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  Timer
+// ═══════════════════════════════════════════════════════════
+async function toggleTimer(){
+  if(timerOn){
+    const r=JSON.parse(await api().stop_timer(''));
+    timerOn=false; dialState(false);
+    toast(`⏹ ${fmtS(r.elapsed)}  今日合計: ${r.total}分`);
+  } else {
+    const task=(document.getElementById('task-input').value.trim()||'作業');
+    const r=JSON.parse(await api().start_timer(task));
+    if(r.error){ toast('⚠ '+r.error); return; }
+    timerOn=true; dialState(true);
+    toast('▶ 開始: '+r.task);
+  }
+}
+
+function dialState(on){
+  const b=document.getElementById('dial-btn');
+  b.textContent=on?'■':'▶';
+  b.classList.toggle('stop',on);
+}
+
+async function pollTimer(){
+  try{
+    const s=JSON.parse(await api().get_timer_state());
+    timerOn=s.running; dialState(s.running);
+    document.getElementById('timer-display').textContent=fmtS(s.elapsed);
+    document.getElementById('timer-task-name').textContent=s.running?s.task:'—';
+    document.getElementById('total-min').textContent=s.total+'分';
+  }catch(e){}
+}
+
+function fmtS(s){
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  if(h>0) return `${h}:${pad(m)}:${pad(sec)}`;
+  return `${m}:${pad(sec)}`;
+}
+function pad(n){ return String(n).padStart(2,'0'); }
+
+// ═══════════════════════════════════════════════════════════
+//  Records & Nippo
+// ═══════════════════════════════════════════════════════════
+async function showRecords(){
+  const recs=JSON.parse(await api().get_today_records());
+  let html='';
+  if(!recs.length){
+    html='<p style="color:rgba(255,255,255,.35);font-size:12px;padding:12px 0">記録がありません</p>';
+  } else {
+    html='<table class="rec"><tr><th>開始</th><th>終了</th><th>分</th><th>タスク</th></tr>';
+    recs.forEach(r=>{
+      html+=`<tr>
+        <td>${esc(r['開始']||'')}</td>
+        <td>${esc(r['終了']||'進行中')}</td>
+        <td class="hl" style="text-align:right">${esc(r['分']||'—')}</td>
+        <td class="hl">${esc(r['タスク']||'')}</td>
+      </tr>`;
+    });
+    html+='</table>';
+  }
+  document.getElementById('rec-body').innerHTML=html;
+  show('rec-dlg');
+}
+function closeRec(){ hide('rec-dlg'); }
+
+async function makeNippo(){
+  toast('📝 生成中…');
+  try{
+    const r=JSON.parse(await api().make_nippo());
+    document.getElementById('nip-body').value=r.text;
+    show('nip-dlg');
+  }catch(e){ toast('⚠ 生成エラー'); }
+}
+function closeNip(){ hide('nip-dlg'); }
+function copyNip(){
+  navigator.clipboard.writeText(document.getElementById('nip-body').value)
+    .then(()=>toast('📋 コピーしました'));
+}
+
+async function handleUF(action){
+  await api().handle_unfinished(action);
+  hide('uf-dlg');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  Utility
+// ═══════════════════════════════════════════════════════════
+function show(id){ document.getElementById(id).style.display='flex'; }
+function hide(id){ document.getElementById(id).style.display='none'; }
+
+let _tt;
+function toast(msg){
+  const el=document.getElementById('toast');
+  el.textContent=msg; el.classList.add('on');
+  clearTimeout(_tt); _tt=setTimeout(()=>el.classList.remove('on'),3200);
+}
+</script>
+</body>
+</html>

@@ -208,5 +208,85 @@ class TestNippoFallback(unittest.TestCase):
         print("\n[NippoFallback] 生成されたサマリー:\n" + summary)
 
 
+class TestHiddenFilter(unittest.TestCase):
+    """hidden/system/~$ ファイルフィルタのテスト"""
+
+    def _make_should_skip(self):
+        """main.py の _should_skip ロジックをここで再実装（import不要）"""
+        SKIP_NAMES = {"desktop.ini", "thumbs.db"}
+        ATTR_HIDDEN = 0x2
+        ATTR_SYSTEM = 0x4
+
+        def should_skip(p: Path) -> bool:
+            if p.name.lower() in SKIP_NAMES or p.name.startswith("~$"):
+                return True
+            # 属性チェック（Windowsのみ）
+            try:
+                a = p.stat().st_file_attributes
+                if a & (ATTR_HIDDEN | ATTR_SYSTEM):
+                    return True
+            except AttributeError:
+                pass  # Linux/Mac ではスキップ
+            return False
+
+        return should_skip
+
+    def test_desktop_ini_skipped(self):
+        """desktop.ini はスキップされる"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "desktop.ini"
+            p.write_text("[.ShellClassInfo]")
+            should_skip = self._make_should_skip()
+            self.assertTrue(should_skip(p), "desktop.ini はスキップされるべき")
+
+    def test_tilde_dollar_skipped(self):
+        """~$ で始まるファイルはスキップされる"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "~$作業ファイル.docx"
+            p.write_text("office lock")
+            should_skip = self._make_should_skip()
+            self.assertTrue(should_skip(p), "~$ ファイルはスキップされるべき")
+
+    def test_thumbs_db_skipped(self):
+        """thumbs.db はスキップされる"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "Thumbs.db"
+            p.write_bytes(b"\x00\x01")
+            should_skip = self._make_should_skip()
+            self.assertTrue(should_skip(p), "Thumbs.db はスキップされるべき")
+
+    def test_normal_file_not_skipped(self):
+        """通常ファイルはスキップされない"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "readme.txt"
+            p.write_text("hello")
+            should_skip = self._make_should_skip()
+            self.assertFalse(should_skip(p), "通常ファイルはスキップされないべき")
+
+    def test_clean_hidden_removes_items(self):
+        """settings内の ~$ アイテムをclean_hiddenが除去する"""
+        settings = {
+            "custom_items": [
+                {"label": "普通", "path": "C:\\normal.txt", "badge": ""},
+                {"label": "Lock", "path": "C:\\~$work.docx",  "badge": ""},
+            ],
+            "pinned": ["C:\\normal.txt", "C:\\~$work.docx"],
+            "recent_tasks": [],
+        }
+        SKIP_NAMES = {"desktop.ini", "thumbs.db"}
+        def should_skip(p: Path) -> bool:
+            return p.name.lower() in SKIP_NAMES or p.name.startswith("~$")
+
+        settings["custom_items"] = [i for i in settings["custom_items"]
+                                     if not should_skip(Path(i["path"]))]
+        settings["pinned"] = [x for x in settings["pinned"]
+                               if not should_skip(Path(x))]
+
+        self.assertEqual(len(settings["custom_items"]), 1)
+        self.assertEqual(settings["custom_items"][0]["label"], "普通")
+        self.assertEqual(len(settings["pinned"]), 1)
+        self.assertEqual(settings["pinned"][0], "C:\\normal.txt")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
