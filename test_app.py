@@ -288,5 +288,58 @@ class TestHiddenFilter(unittest.TestCase):
         self.assertEqual(settings["pinned"][0], "C:\\normal.txt")
 
 
+class TestDefaultHotkey(unittest.TestCase):
+    def test_default_hotkey_not_ctrl_alt_space(self):
+        """デフォルトホットキーは Claude デスクトップアプリと競合しない"""
+        import main
+        self.assertNotEqual(main.DEFAULT_HOTKEY, '<ctrl>+<alt>+<space>')
+
+    def test_default_hotkey_value(self):
+        import main
+        self.assertEqual(main.DEFAULT_HOTKEY, '<ctrl>+<shift>+<space>')
+
+
+class TestSingletonProtocol(unittest.TestCase):
+    def test_show_message_round_trip(self):
+        """show メッセージがソケット経由で正しく送受信される"""
+        import socket, threading, time
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(('127.0.0.1', 0))   # OS に空きポートを割り当てさせる
+        port = srv.getsockname()[1]
+        srv.listen(1)
+        received = []
+        done_ev  = threading.Event()
+
+        def _listen():
+            try:
+                srv.settimeout(3)
+                conn, _ = srv.accept()
+                received.append(conn.recv(16))
+                conn.close()
+            except Exception:
+                pass
+            done_ev.set()
+
+        threading.Thread(target=_listen, daemon=True).start()
+        time.sleep(0.05)
+
+        c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        c.settimeout(2)
+        c.connect(('127.0.0.1', port))
+        c.sendall(b'show')
+        c.close()
+
+        done_ev.wait(timeout=3)
+        srv.close()
+        self.assertEqual(received, [b'show'])
+
+    def test_singleton_port_constant(self):
+        """SINGLETON_PORT が設定されている"""
+        import main
+        self.assertIsInstance(main.SINGLETON_PORT, int)
+        self.assertGreater(main.SINGLETON_PORT, 1024)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -311,10 +311,14 @@ table.rec td.hl{color:var(--text);font-weight:600}
         <div class="action-row">
           <button class="mini-btn" onclick="showRecords()">📋 記録</button>
           <button class="mini-btn" onclick="makeNippo()">📝 日報</button>
+          <button class="mini-btn" onclick="showSettings()" title="設定">⚙️</button>
         </div>
       </div>
     </div>
   </div>
+
+  <!-- ── Hotkey footer ── -->
+  <div id="hotkey-footer" style="text-align:right;font-size:10px;color:var(--muted);padding:0 6px 2px;flex-shrink:0"></div>
 
   <!-- ── Launcher Panel ── -->
   <div id="launcher-panel">
@@ -387,6 +391,38 @@ table.rec td.hl{color:var(--text);font-weight:600}
     <div class="dlg-btns">
       <button class="btn-c" onclick="handleUF('ignore')">無視</button>
       <button class="btn-p" onclick="handleUF('close')">今閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings dialog -->
+<div class="overlay" id="settings-dlg" style="display:none" onclick="if(event.target===this)closeSettings()">
+  <div class="dlg" style="max-width:420px;width:90vw">
+    <h3>⚙️ 設定</h3>
+
+    <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">ホットキー</label>
+    <input id="hotkey-input" type="text" placeholder="例: &lt;ctrl&gt;+&lt;shift&gt;+&lt;space&gt;">
+    <div id="hotkey-status" style="font-size:11px;margin:-5px 0 9px;padding:4px 8px;border-radius:6px;background:transparent;min-height:24px"></div>
+
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer;margin-bottom:14px;user-select:none">
+      <input type="checkbox" id="startup-chk" onchange="toggleStartup(this.checked)"
+             style="width:16px;height:16px;margin-bottom:0;cursor:pointer">
+      Windowsの起動時に自動で開く
+    </label>
+
+    <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px">ショートカット</div>
+      <button class="mini-btn" onclick="createStartMenuShortcut()" style="font-size:12px;width:100%;justify-content:center;display:flex">
+        📌 スタートメニューにショートカットを作成
+      </button>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">
+        作成後、スタートメニューを開いて右クリック → 「タスクバーにピン留め」
+      </div>
+    </div>
+
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeSettings()">閉じる</button>
+      <button class="btn-p" onclick="saveHotkey()">ホットキーを保存</button>
     </div>
   </div>
 </div>
@@ -473,6 +509,9 @@ async function initApp(){
   rec.forEach(t=>{ const o=document.createElement('option'); o.value=t; dl.appendChild(o); });
 
   await loadItems();
+
+  const sv = JSON.parse(await api().get_settings());
+  updateHotkeyFooter(sv);
 
   document.getElementById('loading').style.display='none';
   document.getElementById('app').style.display='flex';
@@ -734,6 +773,80 @@ function toast(msg){
   el.textContent=msg; el.classList.add('on');
   clearTimeout(_tt); _tt=setTimeout(()=>el.classList.remove('on'),3200);
 }
+
+// ═══════════════════════════════════════════════════════════
+//  Settings
+// ═══════════════════════════════════════════════════════════
+async function showSettings() {
+  const s = JSON.parse(await api().get_settings());
+  document.getElementById('hotkey-input').value = s.hotkey || '';
+  document.getElementById('startup-chk').checked = s.startup_exists;
+  updateHotkeyStatus(s);
+  show('settings-dlg');
+}
+
+function updateHotkeyStatus(s) {
+  const el = document.getElementById('hotkey-status');
+  if (!el) return;
+  if (s.hotkey_error) {
+    el.textContent = '⚠ 登録失敗: ' + s.hotkey_error;
+    el.style.background = 'rgba(192,57,43,.1)';
+    el.style.color = '#c0392b';
+  } else if (s.hotkey_active) {
+    el.textContent = '✓ 有効: ' + s.hotkey_active;
+    el.style.background = 'rgba(39,174,96,.1)';
+    el.style.color = '#27ae60';
+  } else {
+    el.textContent = '読み込み中…';
+    el.style.background = 'transparent';
+    el.style.color = 'var(--muted)';
+  }
+}
+
+function updateHotkeyFooter(s) {
+  const el = document.getElementById('hotkey-footer');
+  if (!el) return;
+  if (s.hotkey_error) {
+    el.textContent = 'ホットキー: ❌ 登録失敗 — ⚙️設定から変更できます';
+    el.style.color = '#c0392b';
+  } else if (s.hotkey_active) {
+    el.textContent = 'ホットキー: ' + s.hotkey_active;
+    el.style.color = 'var(--muted)';
+  } else {
+    el.textContent = '';
+  }
+}
+
+async function saveHotkey() {
+  const hk = document.getElementById('hotkey-input').value.trim();
+  if (!hk) return;
+  const r = JSON.parse(await api().save_hotkey(hk));
+  if (r.error) { toast('⚠ ' + r.error); return; }
+  toast('✓ ホットキーを変更しました。反映に数秒かかります。');
+  setTimeout(async () => {
+    const s = JSON.parse(await api().get_settings());
+    updateHotkeyStatus(s);
+    updateHotkeyFooter(s);
+  }, 2500);
+}
+
+async function toggleStartup(enabled) {
+  const r = JSON.parse(await api().set_startup(enabled));
+  if (!r.ok) {
+    toast('⚠ 自動起動の設定に失敗しました');
+    document.getElementById('startup-chk').checked = !enabled;
+  } else {
+    toast(enabled ? '✓ 自動起動を有効にしました' : '✓ 自動起動を無効にしました');
+  }
+}
+
+async function createStartMenuShortcut() {
+  toast('📌 ショートカットを作成中…');
+  const r = JSON.parse(await api().create_start_menu_shortcut());
+  toast(r.ok ? '✓ スタートメニューにショートカットを作成しました' : '⚠ ショートカット作成に失敗しました');
+}
+
+function closeSettings() { hide('settings-dlg'); }
 </script>
 </body>
 </html>

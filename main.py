@@ -1,21 +1,27 @@
 # -*- coding: utf-8 -*-
-"""デスクトップランチャー v3.0 — pywebview + HTML/CSS UI"""
+"""デスクトップランチャー v3.1 — シングルインスタンス・ホットキー設定・自動起動"""
 
-import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil
+import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket
 from pathlib import Path
 import webview
 
 # ── パス定数 ──────────────────────────────────────────────────────────────────
-APP_DIR   = Path(__file__).parent
-DATA_DIR  = APP_DIR / "data"
-LOGS_DIR  = DATA_DIR / "logs"
-NIPPO_DIR = APP_DIR / "日報"
-SETTINGS  = DATA_DIR / "settings.json"
-CLAUDE    = Path(r"C:\Users\hirom\.local\bin\claude.exe")
-DESKTOP   = Path(r"C:\Users\hirom\OneDrive\Desktop")
-DESKTOP2  = Path(r"C:\Users\Public\Desktop")
-DESKTOP_PATHS = [(DESKTOP, ""), (DESKTOP2, "共有")]
-UI_HTML   = APP_DIR / "ui" / "index.html"
+APP_DIR        = Path(__file__).parent
+DATA_DIR       = APP_DIR / "data"
+LOGS_DIR       = DATA_DIR / "logs"
+NIPPO_DIR      = APP_DIR / "日報"
+SETTINGS       = DATA_DIR / "settings.json"
+UI_HTML        = APP_DIR / "ui" / "index.html"
+ICO_PATH       = APP_DIR / "launcher.ico"
+CLAUDE         = Path(r"C:\Users\hirom\.local\bin\claude.exe")
+DESKTOP        = Path(r"C:\Users\hirom\OneDrive\Desktop")
+DESKTOP2       = Path(r"C:\Users\Public\Desktop")
+DESKTOP_PATHS  = [(DESKTOP, ""), (DESKTOP2, "共有")]
+STARTUP_DIR    = Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"
+START_MENU_DIR = Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+
+SINGLETON_PORT = 54_321
+DEFAULT_HOTKEY = "<ctrl>+<shift>+<space>"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -36,6 +42,117 @@ def _should_skip(p: Path) -> bool:
     except Exception:
         pass
     return False
+
+# ── ICO 生成 ─────────────────────────────────────────────────────────────────
+def _ensure_ico():
+    if ICO_PATH.exists():
+        return
+    try:
+        from PIL import Image, ImageDraw
+        sizes  = [16, 32, 48, 64, 128, 256]
+        frames = []
+        for sz in sizes:
+            img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+            d   = ImageDraw.Draw(img)
+            m   = max(1, sz // 10)
+            d.ellipse([m, m, sz - m - 1, sz - m - 1], fill=(124, 95, 200, 255))
+            r  = sz // 5
+            cx = cy = sz // 2
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 220))
+            frames.append(img)
+        frames[0].save(str(ICO_PATH), format="ICO",
+                       append_images=frames[1:],
+                       sizes=[(s, s) for s in sizes])
+    except Exception as e:
+        print(f"[ico] {e}", file=sys.stderr)
+
+# ── シングルインスタンス ─────────────────────────────────────────────────────
+def _ensure_singleton(window_ref: list) -> bool:
+    """True = 最初のインスタンス。False = 既に動作中（show を送信して終了）。"""
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    try:
+        srv.bind(("127.0.0.1", SINGLETON_PORT))
+    except OSError:
+        try:
+            c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            c.settimeout(2)
+            c.connect(("127.0.0.1", SINGLETON_PORT))
+            c.sendall(b"show")
+            c.close()
+        except Exception:
+            pass
+        return False
+    srv.listen(1)
+
+    def _listen():
+        while True:
+            try:
+                conn, _ = srv.accept()
+                msg = conn.recv(16)
+                conn.close()
+                w = window_ref[0]
+                if msg == b"show" and w:
+                    w.show()
+            except Exception:
+                break
+
+    threading.Thread(target=_listen, daemon=True).start()
+    return True
+
+# ── ショートカット作成 ─────────────────────────────────────────────────────────
+def _ps_escape(s: str) -> str:
+    return s.replace("'", "''")
+
+def _create_lnk(lnk_path: Path, target: str, args: str = "",
+                working_dir: str = "", icon_loc: str = "") -> bool:
+    ps = (
+        f"$ws = New-Object -ComObject WScript.Shell; "
+        f"$s = $ws.CreateShortcut('{_ps_escape(str(lnk_path))}'); "
+        f"$s.TargetPath = '{_ps_escape(target)}'; "
+        f"$s.Arguments = '{_ps_escape(args)}'; "
+        f"$s.WorkingDirectory = '{_ps_escape(working_dir)}'; "
+        f"$s.IconLocation = '{_ps_escape(icon_loc)}'; "
+        f"$s.Description = 'デスクトップランチャー'; "
+        f"$s.Save()"
+    )
+    r = subprocess.run(["powershell", "-Command", ps],
+                       capture_output=True, text=True)
+    return r.returncode == 0
+
+def _find_pyw() -> str:
+    p = shutil.which("pyw")
+    if p:
+        return p
+    for base in [Path(sys.executable).parent]:
+        for f in base.glob("pyw.exe"):
+            return str(f)
+    return "pyw.exe"
+
+def _lnk_args() -> tuple:
+    pyw  = _find_pyw()
+    args = f'"{APP_DIR / "main.py"}"'
+    work = str(APP_DIR)
+    ico  = f"{ICO_PATH},0" if ICO_PATH.exists() else ""
+    return pyw, args, work, ico
+
+def _create_startup_lnk() -> bool:
+    STARTUP_DIR.mkdir(parents=True, exist_ok=True)
+    pyw, args, work, ico = _lnk_args()
+    return _create_lnk(STARTUP_DIR / "デスクトップランチャー.lnk", pyw, args, work, ico)
+
+def _remove_startup_lnk() -> bool:
+    p = STARTUP_DIR / "デスクトップランチャー.lnk"
+    try:
+        p.unlink(missing_ok=True)
+        return True
+    except Exception:
+        return False
+
+def _create_start_menu_lnk() -> bool:
+    START_MENU_DIR.mkdir(parents=True, exist_ok=True)
+    pyw, args, work, ico = _lnk_args()
+    return _create_lnk(START_MENU_DIR / "デスクトップランチャー.lnk", pyw, args, work, ico)
 
 # ── 設定 ──────────────────────────────────────────────────────────────────────
 def _load_settings() -> dict:
@@ -111,8 +228,8 @@ def _shell_icon_b64(path: str, sz: int = 48) -> str | None:
     except ImportError:
         return None
     shfi = _SHFI()
-    res = ctypes.windll.shell32.SHGetFileInfoW(
-        path, 0, ctypes.byref(shfi), ctypes.sizeof(shfi), 0x100)   # SHGFI_ICON
+    res  = ctypes.windll.shell32.SHGetFileInfoW(
+        path, 0, ctypes.byref(shfi), ctypes.sizeof(shfi), 0x100)
     if not res or not shfi.hIcon:
         return None
     hdc = hdc_mem = hbm = None
@@ -130,7 +247,7 @@ def _shell_icon_b64(path: str, sz: int = 48) -> str | None:
         ctypes.windll.gdi32.GetBitmapBits(hbm, len(raw),
                                            (ctypes.c_byte * len(raw)).from_buffer(raw))
         for i in range(0, len(raw), 4):
-            raw[i], raw[i+2] = raw[i+2], raw[i]        # BGRA → RGBA
+            raw[i], raw[i+2] = raw[i+2], raw[i]
         img = Image.frombytes("RGBA", (sz, sz), bytes(raw))
         buf = io.BytesIO()
         img.save(buf, format="PNG")
@@ -248,6 +365,17 @@ def _build_nippo_text(records: list) -> str:
                      f"{r.get('タスク','')}  {r.get('メモ','')}")
     return "\n".join(lines)
 
+# ── ウィンドウ表示トグル ──────────────────────────────────────────────────────
+def _toggle_window(api):
+    if not api.window:
+        return
+    if api._win_visible:
+        api.window.hide()
+        api._win_visible = False
+    else:
+        api.window.show()
+        api._win_visible = True
+
 # ── JS API ────────────────────────────────────────────────────────────────────
 class LauncherAPI:
     def __init__(self):
@@ -257,6 +385,13 @@ class LauncherAPI:
         self._timer_start: datetime.datetime | None = None
         self._timer_task  = ""
         self._uf_idx, self._uf_rec = find_unfinished()
+        self._hotkey_active: str | None = None
+        self._hotkey_error:  str | None = None
+        self._hotkey_obj    = None
+        self._win_visible   = True
+
+    def _on_hotkey(self):
+        _toggle_window(self)
 
     # ── アイテム ──────────────────────────────────────────────────────────────
     def get_items(self):
@@ -388,26 +523,94 @@ class LauncherAPI:
     def hide_window(self):
         if self.window:
             self.window.hide()
+            self._win_visible = False
         return "ok"
 
+    # ── 設定 ──────────────────────────────────────────────────────────────────
+    def get_settings(self):
+        return json.dumps({
+            "hotkey":         self._settings.get("hotkey", DEFAULT_HOTKEY),
+            "hotkey_active":  self._hotkey_active,
+            "hotkey_error":   self._hotkey_error,
+            "startup":        self._settings.get("startup", False),
+            "startup_exists": (STARTUP_DIR / "デスクトップランチャー.lnk").exists(),
+        }, ensure_ascii=False)
+
+    def save_hotkey(self, hotkey: str):
+        hotkey = hotkey.strip()
+        if not hotkey:
+            return json.dumps({"error": "ホットキーが空です"})
+        self._settings["hotkey"] = hotkey
+        _save_settings(self._settings)
+        if self._hotkey_obj:
+            try:
+                self._hotkey_obj.stop()
+            except Exception:
+                pass
+            self._hotkey_obj = None
+        threading.Thread(target=_run_hotkey, args=(self.window, self),
+                         daemon=True).start()
+        return json.dumps({"ok": True})
+
+    def set_startup(self, enabled: bool):
+        if enabled:
+            ok = _create_startup_lnk()
+        else:
+            ok = _remove_startup_lnk()
+        if ok:
+            self._settings["startup"] = enabled
+            _save_settings(self._settings)
+        return json.dumps({"ok": ok, "startup": self._settings.get("startup", False)})
+
+    def create_start_menu_shortcut(self):
+        ok = _create_start_menu_lnk()
+        return json.dumps({"ok": ok})
+
+
+# ── ホットキー ────────────────────────────────────────────────────────────────
+def _run_hotkey(window, api):
+    try:
+        from pynput import keyboard
+    except ImportError as e:
+        api._hotkey_error = f"pynput: {e}"
+        return
+    hotkey_str = api._settings.get("hotkey", DEFAULT_HOTKEY)
+    try:
+        h = keyboard.GlobalHotKeys({hotkey_str: lambda: api._on_hotkey()})
+        api._hotkey_obj    = h
+        api._hotkey_active = hotkey_str
+        api._hotkey_error  = None
+        h.start()
+        h.join()
+    except Exception as e:
+        api._hotkey_obj    = None
+        api._hotkey_active = None
+        api._hotkey_error  = str(e)
+        print(f"[hotkey] {e}", file=sys.stderr)
 
 # ── トレイアイコン ─────────────────────────────────────────────────────────────
-def _run_tray(window):
+def _run_tray(window, api):
     try:
         import pystray
         from PIL import Image, ImageDraw
-        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        sz  = 64
+        img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
         d   = ImageDraw.Draw(img)
-        d.ellipse([4, 4, 60, 60], fill=(124, 106, 247))
-        d.ellipse([16, 20, 48, 44], fill=(180, 160, 255))
+        d.ellipse([2, 2, sz - 3, sz - 3], fill=(124, 95, 200, 255))
+        d.ellipse([10, 10, sz - 11, sz - 11], fill=(160, 130, 230, 255))
+        r  = 10; cx = cy = sz // 2
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 240))
 
-        def on_show(icon, item):  window.show()
+        def on_toggle(icon, item):
+            _toggle_window(api)
+
         def on_quit(icon, item):
             icon.stop()
-            window.destroy()
+            if api.window:
+                api.window.destroy()
 
         menu = pystray.Menu(
-            pystray.MenuItem("表示", on_show, default=True),
+            pystray.MenuItem("表示/非表示", on_toggle, default=True),
             pystray.MenuItem("終了", on_quit),
         )
         icon = pystray.Icon("desktop-launcher", img, "デスクトップランチャー", menu)
@@ -415,21 +618,16 @@ def _run_tray(window):
     except Exception as e:
         print(f"[tray] {e}", file=sys.stderr)
 
-# ── グローバルホットキー ──────────────────────────────────────────────────────
-def _run_hotkey(window):
-    try:
-        from pynput import keyboard
-        h = keyboard.GlobalHotKeys({"<ctrl>+<alt>+<space>": lambda: window.show()})
-        h.start()
-        h.join()
-    except Exception as e:
-        print(f"[hotkey] {e}", file=sys.stderr)
-
 # ── エントリポイント ──────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    api = LauncherAPI()
+    _ensure_ico()
 
-    # HTML を直接渡す（file:// のアクセス制限を回避）
+    api        = LauncherAPI()
+    window_ref = [None]
+
+    if not _ensure_singleton(window_ref):
+        sys.exit(0)   # 既に動作中 — show を送信して終了
+
     html_content = UI_HTML.read_text(encoding="utf-8")
 
     window = webview.create_window(
@@ -442,20 +640,24 @@ if __name__ == "__main__":
         background_color="#d8c8f5",
         easy_drag=False,
     )
-    api.window = window
+    api.window    = window
+    window_ref[0] = window
 
     def _on_closing():
+        api._win_visible = False
         window.hide()
-        return False          # ×ボタンでも終了しない（トレイへ）
+        return False
 
     def _on_loaded():
-        # pywebviewready より後に発火するため、ここで initApp を呼べば API は確実に使える
         window.evaluate_js("initApp()")
+        sm = START_MENU_DIR / "デスクトップランチャー.lnk"
+        if not sm.exists():
+            threading.Thread(target=_create_start_menu_lnk, daemon=True).start()
 
     window.events.closing += _on_closing
     window.events.loaded  += _on_loaded
 
-    threading.Thread(target=_run_tray,   args=(window,), daemon=True).start()
-    threading.Thread(target=_run_hotkey, args=(window,), daemon=True).start()
+    threading.Thread(target=_run_tray,   args=(window, api), daemon=True).start()
+    threading.Thread(target=_run_hotkey, args=(window, api), daemon=True).start()
 
     webview.start(debug=False)
