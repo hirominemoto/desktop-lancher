@@ -649,5 +649,147 @@ class TestOpenItem(unittest.TestCase):
         self.assertEqual(self.startfile.call_count, len(xl))
 
 
+
+class TestAppPaths(unittest.TestCase):
+    """アプリの場所はすべて main.py のフォルダから決まる"""
+
+    def test_paths_follow_main_py(self):
+        import main
+        here = Path(main.__file__).resolve().parent
+        self.assertEqual(main.APP_DIR, here)
+        self.assertEqual(main.MAIN_PY, here / "main.py")
+        for p in (main.DATA_DIR, main.LOGS_DIR, main.NIPPO_DIR, main.SETTINGS,
+                  main.UI_HTML, main.ICO_PATH, main.PID_FILE, main.APP_LOG):
+            self.assertTrue(Path(p).is_relative_to(here), p)
+
+    def test_no_old_app_folder_in_code(self):
+        src = (Path(__file__).parent / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn(r"Desktop\デスクトップランチャー", src)
+        self.assertNotIn("Desktop/デスクトップランチャー", src)
+
+    def test_lnk_args_use_given_folder(self):
+        import main
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "どこか" / "デスクトップランチャー"
+            app.mkdir(parents=True)
+            (app / "launcher.ico").write_bytes(b"x")
+            _, args, work, ico = main._lnk_args(app)
+            self.assertEqual(args, f'"{app / "main.py"}"')
+            self.assertEqual(work, str(app))
+            self.assertEqual(ico, f"{app / 'launcher.ico'},0")
+
+    def test_bat_is_relative(self):
+        bat = (Path(__file__).parent / "デスクトップランチャーを起動.bat").read_text(encoding="utf-8")
+        self.assertIn("%~dp0", bat)
+        self.assertNotIn("C:\\", bat)
+
+
+class TestShortcutRepair(unittest.TestCase):
+    """フォルダを移したあとのショートカット自動修復（一時フォルダ＋偽の読み書き）"""
+
+    def setUp(self):
+        import main
+        self.m = main
+        self._td = tempfile.TemporaryDirectory()
+        root = Path(self._td.name)
+        self.old_app = root / "旧" / "デスクトップランチャー"
+        self.new_app = root / "新" / "★アプリ作成" / "デスクトップランチャー"
+        self.new_app.mkdir(parents=True)
+        (self.new_app / "main.py").write_text("", encoding="utf-8")
+        (self.new_app / "launcher.ico").write_bytes(b"x")
+        self.sm = root / "Programs"; self.su = self.sm / "Startup"
+        self.tb = root / "TaskBar"
+        for d in (self.sm, self.su, self.tb):
+            d.mkdir(parents=True, exist_ok=True)
+        self.pyw = sys.executable          # 実在する exe をターゲット代わりに使う
+        self.store = {}                    # path -> info（偽のショートカット）
+        self.writes = []
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _add(self, path, app_dir, desc="デスクトップランチャー", target=None):
+        path.write_bytes(b"lnk")
+        self.store[str(path)] = {
+            "path": str(path), "target": target or self.pyw,
+            "args": f'"{app_dir / "main.py"}"', "work": str(app_dir),
+            "icon": f"{app_dir / 'launcher.ico'},0", "desc": desc}
+
+    def _reader(self, paths):
+        return [dict(self.store[str(p)]) for p in paths if str(p) in self.store]
+
+    def _writer(self, lnk, target, args="", work="", icon=""):
+        self.writes.append((str(lnk), target, args, work, icon))
+        self.store[str(lnk)].update(target=target, args=args, work=work, icon=icon)
+        return True
+
+    def _repair(self):
+        return self.m._repair_shortcuts(self.new_app, self.sm, self.su, self.tb,
+                                        reader=self._reader, writer=self._writer)
+
+    def test_old_shortcuts_are_repaired(self):
+        self._add(self.sm / self.m.LNK_NAME, self.old_app)
+        self._add(self.su / self.m.LNK_NAME, self.old_app)
+        fixed = self._repair()
+        self.assertEqual(len(fixed), 2)
+        for info in self.store.values():
+            self.assertEqual(info["args"], f'"{self.new_app / "main.py"}"')
+            self.assertEqual(info["work"], str(self.new_app))
+            self.assertEqual(info["icon"], f"{self.new_app / 'launcher.ico'},0")
+            self.assertEqual(info["target"], self.pyw)   # 動く pyw はそのまま
+
+    def test_correct_shortcuts_untouched(self):
+        self._add(self.sm / self.m.LNK_NAME, self.new_app)
+        self._add(self.su / self.m.LNK_NAME, self.new_app)
+        self.assertEqual(self._repair(), [])
+        self.assertEqual(self.writes, [])
+
+    def test_missing_startup_not_created(self):
+        self._add(self.sm / self.m.LNK_NAME, self.old_app)
+        self._repair()
+        self.assertFalse((self.su / self.m.LNK_NAME).exists())
+        self.assertEqual([w[0] for w in self.writes], [str(self.sm / self.m.LNK_NAME)])
+
+    def test_taskbar_pin_repaired_others_untouched(self):
+        self._add(self.tb / "デスクトップランチャー.lnk", self.old_app)
+        other = self.tb / "Google Chrome.lnk"
+        other.write_bytes(b"lnk")
+        self.store[str(other)] = {"path": str(other), "target": self.pyw,
+                                  "args": "--x", "work": "C:/Chrome", "icon": "", "desc": ""}
+        fixed = self._repair()
+        self.assertEqual(fixed, [str(self.tb / "デスクトップランチャー.lnk")])
+        self.assertEqual(self.store[str(other)]["args"], "--x")
+
+    def test_renamed_taskbar_pin_found_by_description(self):
+        self._add(self.tb / "ランチャー (2).lnk", self.old_app)
+        self.assertEqual(len(self._repair()), 1)
+
+    def test_broken_target_replaced(self):
+        self._add(self.sm / self.m.LNK_NAME, self.new_app,
+                  target=str(Path(self._td.name) / "nothing" / "pyw.exe"))
+        self._repair()
+        self.assertEqual(len(self.writes), 1)
+        self.assertNotIn("nothing", self.writes[0][1])
+
+    def test_case_and_quote_insensitive_match(self):
+        self._add(self.sm / self.m.LNK_NAME, self.new_app)
+        info = self.store[str(self.sm / self.m.LNK_NAME)]
+        info["args"] = str(self.new_app / "main.py").upper()
+        info["work"] = str(self.new_app).lower() + "\\"
+        self.assertFalse(self.m._lnk_needs_repair(info, self.new_app))
+
+    def test_real_lnk_roundtrip_in_temp(self):
+        """本物の .lnk を一時フォルダだけに作って読み書き（画面には何も出ない）"""
+        lnk = self.sm / self.m.LNK_NAME
+        ok = self.m._create_lnk(lnk, self.pyw, f'"{self.old_app / "main.py"}"',
+                                str(self.old_app), "")
+        self.assertTrue(ok)
+        fixed = self.m._repair_shortcuts(self.new_app, self.sm, self.su, self.tb)
+        self.assertEqual(fixed, [str(lnk)])
+        info = self.m._read_lnks([lnk])[0]
+        self.assertEqual(info["args"], f'"{self.new_app / "main.py"}"')
+        self.assertEqual(info["work"], str(self.new_app))
+        self.assertFalse(self.m._lnk_needs_repair(info, self.new_app))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

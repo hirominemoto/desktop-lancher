@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-start "" pyw main.py
+start "" pyw "%~dp0main.py"

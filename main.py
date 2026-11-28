@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""デスクトップランチャー v3.3 — 確実な終了・多重起動防止（ミューテックス＋応答確認）"""
+"""デスクトップランチャー v3.4 — フォルダ移動に対応（ショートカット自動修復）"""
 
 import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket, time
 from pathlib import Path
 import webview
 
 # ── パス定数 ──────────────────────────────────────────────────────────────────
-APP_DIR        = Path(__file__).parent
+# アプリの場所は毎回 main.py のあるフォルダから決める（フォルダを移しても動く）
+APP_DIR        = Path(__file__).resolve().parent
+MAIN_PY        = APP_DIR / "main.py"
 DATA_DIR       = APP_DIR / "data"
 LOGS_DIR       = DATA_DIR / "logs"
 NIPPO_DIR      = APP_DIR / "日報"
@@ -17,8 +19,11 @@ CLAUDE         = Path(r"C:\Users\hirom\.local\bin\claude.exe")
 DESKTOP        = Path(r"C:\Users\hirom\OneDrive\Desktop")
 DESKTOP2       = Path(r"C:\Users\Public\Desktop")
 DESKTOP_PATHS  = [(DESKTOP, ""), (DESKTOP2, "共有")]
-STARTUP_DIR    = Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"
-START_MENU_DIR = Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+_APPDATA       = Path(os.environ.get("APPDATA") or (Path.home() / "AppData/Roaming"))
+START_MENU_DIR = _APPDATA / "Microsoft/Windows/Start Menu/Programs"
+STARTUP_DIR    = START_MENU_DIR / "Startup"
+TASKBAR_DIR    = _APPDATA / "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
+LNK_NAME       = "デスクトップランチャー.lnk"
 
 SINGLETON_PORT = 54_321
 DEFAULT_HOTKEY = "<ctrl>+<shift>+<space>"
@@ -365,8 +370,12 @@ def _create_lnk(lnk_path: Path, target: str, args: str = "",
         f"$s.Description = 'デスクトップランチャー'; "
         f"$s.Save()"
     )
-    r = subprocess.run(["powershell", "-Command", ps],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, text=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        return False
     return r.returncode == 0
 
 def _find_pyw() -> str:
@@ -378,20 +387,117 @@ def _find_pyw() -> str:
             return str(f)
     return "pyw.exe"
 
-def _lnk_args() -> tuple:
+def _lnk_args(app_dir: Path = None) -> tuple:
+    app_dir = Path(app_dir) if app_dir else APP_DIR
+    ico_path = app_dir / "launcher.ico"
     pyw  = _find_pyw()
-    args = f'"{APP_DIR / "main.py"}"'
-    work = str(APP_DIR)
-    ico  = f"{ICO_PATH},0" if ICO_PATH.exists() else ""
+    args = f'"{app_dir / "main.py"}"'
+    work = str(app_dir)
+    ico  = f"{ico_path},0" if ico_path.exists() else ""
     return pyw, args, work, ico
+
+# ── ショートカットの自動修復（フォルダを移したとき用） ───────────────────────
+def _read_lnks(paths: list) -> list:
+    """ショートカットの中身を読む。[{path,target,args,work,icon,desc}, ...]"""
+    paths = [str(p) for p in paths]
+    if not paths:
+        return []
+    arr = ",".join(f"'{_ps_escape(p)}'" for p in paths)
+    ps = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "$ws = New-Object -ComObject WScript.Shell; "
+        f"$r = @(foreach ($p in @({arr})) {{ $s = $ws.CreateShortcut($p); "
+        "[pscustomobject]@{path=$p; target=$s.TargetPath; args=$s.Arguments; "
+        "work=$s.WorkingDirectory; icon=$s.IconLocation; desc=$s.Description} }); "
+        "ConvertTo-Json -InputObject $r -Compress"
+    )
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        out = r.stdout.decode("utf-8", errors="replace").strip()
+        if r.returncode != 0 or not out:
+            return []
+        data = json.loads(out)
+        return data if isinstance(data, list) else [data]
+    except Exception as e:
+        _log(f"read lnk failed: {e}")
+        return []
+
+def _norm(p: str) -> str:
+    p = (p or "").strip().strip('"').strip()
+    return os.path.normcase(os.path.normpath(p)) if p else ""
+
+def _is_launcher_lnk(info: dict) -> bool:
+    """このランチャー（どこかの main.py）を起動するショートカットか。"""
+    name = Path(info.get("path", "")).name
+    if name == LNK_NAME or (info.get("desc") or "") == "デスクトップランチャー":
+        return True
+    args = (info.get("args") or "").strip().strip('"')
+    return ("デスクトップランチャー" in args) and args.lower().endswith("main.py")
+
+def _lnk_needs_repair(info: dict, app_dir: Path = None) -> bool:
+    """今のフォルダ以外を指していれば True。"""
+    app_dir = Path(app_dir) if app_dir else APP_DIR
+    if _norm(info.get("args")) != _norm(str(app_dir / "main.py")):
+        return True
+    if _norm(info.get("work")) != _norm(str(app_dir)):
+        return True
+    ico = app_dir / "launcher.ico"
+    if ico.exists():
+        icon = (info.get("icon") or "").rsplit(",", 1)[0]
+        if _norm(icon) != _norm(str(ico)):
+            return True
+    target = info.get("target") or ""
+    if not target or not Path(target).exists():
+        return True
+    return False
+
+def _launcher_lnk_candidates(start_menu_dir: Path = None, startup_dir: Path = None,
+                             taskbar_dir: Path = None) -> list:
+    """今あるランチャー用ショートカットの候補（新しくは作らない）。"""
+    sm = Path(start_menu_dir or START_MENU_DIR)
+    su = Path(startup_dir or STARTUP_DIR)
+    tb = Path(taskbar_dir or TASKBAR_DIR)
+    out = [p for p in (sm / LNK_NAME, su / LNK_NAME) if p.exists()]
+    try:
+        if tb.is_dir():
+            out += sorted(tb.glob("*.lnk"))     # 中身を読んでランチャーのものだけ直す
+    except Exception:
+        pass
+    return out
+
+def _repair_shortcuts(app_dir: Path = None, start_menu_dir: Path = None,
+                      startup_dir: Path = None, taskbar_dir: Path = None,
+                      reader=None, writer=None) -> list:
+    """スタートメニュー・スタートアップ・タスクバーのピン留めが、別の場所の
+    main.py を指していたら今のフォルダに直す。直したファイルの一覧を返す。
+    無いショートカットは作らない（スタートアップを勝手に増やさない）。"""
+    app_dir = Path(app_dir) if app_dir else APP_DIR
+    reader = reader or _read_lnks
+    writer = writer or _create_lnk
+    paths = _launcher_lnk_candidates(start_menu_dir, startup_dir, taskbar_dir)
+    fixed = []
+    for info in reader(paths):
+        if not _is_launcher_lnk(info) or not _lnk_needs_repair(info, app_dir):
+            continue
+        pyw, args, work, ico = _lnk_args(app_dir)
+        old_target = info.get("target") or ""
+        target = old_target if old_target and Path(old_target).exists() else pyw
+        if writer(Path(info["path"]), target, args, work, ico):
+            fixed.append(str(info["path"]))
+            _log(f"shortcut repaired: {info['path']} (was {info.get('args')})")
+        else:
+            _log(f"shortcut repair failed: {info['path']}")
+    return fixed
 
 def _create_startup_lnk() -> bool:
     STARTUP_DIR.mkdir(parents=True, exist_ok=True)
     pyw, args, work, ico = _lnk_args()
-    return _create_lnk(STARTUP_DIR / "デスクトップランチャー.lnk", pyw, args, work, ico)
+    return _create_lnk(STARTUP_DIR / LNK_NAME, pyw, args, work, ico)
 
 def _remove_startup_lnk() -> bool:
-    p = STARTUP_DIR / "デスクトップランチャー.lnk"
+    p = STARTUP_DIR / LNK_NAME
     try:
         p.unlink(missing_ok=True)
         return True
@@ -401,7 +507,7 @@ def _remove_startup_lnk() -> bool:
 def _create_start_menu_lnk() -> bool:
     START_MENU_DIR.mkdir(parents=True, exist_ok=True)
     pyw, args, work, ico = _lnk_args()
-    return _create_lnk(START_MENU_DIR / "デスクトップランチャー.lnk", pyw, args, work, ico)
+    return _create_lnk(START_MENU_DIR / LNK_NAME, pyw, args, work, ico)
 
 # ── 設定 ──────────────────────────────────────────────────────────────────────
 def _load_settings() -> dict:
@@ -903,7 +1009,7 @@ class LauncherAPI:
             "hotkey_active":  self._hotkey_active,
             "hotkey_error":   self._hotkey_error,
             "startup":        self._settings.get("startup", False),
-            "startup_exists": (STARTUP_DIR / "デスクトップランチャー.lnk").exists(),
+            "startup_exists": (STARTUP_DIR / LNK_NAME).exists(),
         }, ensure_ascii=False)
 
     def save_hotkey(self, hotkey: str):
@@ -1028,9 +1134,14 @@ def main():
 
     def _on_loaded():
         window.evaluate_js("initApp()")
-        sm = START_MENU_DIR / "デスクトップランチャー.lnk"
-        if not sm.exists():
-            threading.Thread(target=_create_start_menu_lnk, daemon=True).start()
+        def _fix_lnks():
+            try:
+                _repair_shortcuts()      # 移動後でも、今のフォルダを指すように直す
+            except Exception as e:
+                _log(f"shortcut repair error: {e}")
+            if not (START_MENU_DIR / LNK_NAME).exists():
+                _create_start_menu_lnk()
+        threading.Thread(target=_fix_lnks, daemon=True).start()
 
     def _on_minimized():
         api._minimized = True
