@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""デスクトップランチャー v3.1 — シングルインスタンス・ホットキー設定・自動起動"""
+"""デスクトップランチャー v3.3 — 確実な終了・多重起動防止（ミューテックス＋応答確認）"""
 
-import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket
+import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket, time
 from pathlib import Path
 import webview
 
@@ -107,39 +107,247 @@ def _ensure_ico():
     except Exception as e:
         print(f"[ico] {e}", file=sys.stderr)
 
-# ── シングルインスタンス ─────────────────────────────────────────────────────
-def _ensure_singleton(window_ref: list) -> bool:
-    """True = 最初のインスタンス。False = 既に動作中（show を送信して終了）。"""
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-    try:
-        srv.bind(("127.0.0.1", SINGLETON_PORT))
-    except OSError:
-        try:
-            c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            c.settimeout(2)
-            c.connect(("127.0.0.1", SINGLETON_PORT))
-            c.sendall(b"show")
-            c.close()
-        except Exception:
-            pass
-        return False
-    srv.listen(1)
+# ── 動作ログ ─────────────────────────────────────────────────────────────────
+APP_LOG = DATA_DIR / "launcher.log"
 
-    def _listen():
-        while True:
+def _log(msg: str):
+    """起動・終了などを data\\launcher.log に記録する（調査用。失敗しても無視）。"""
+    try:
+        if APP_LOG.exists() and APP_LOG.stat().st_size > 200_000:
+            APP_LOG.write_text("", encoding="utf-8")
+        with open(APP_LOG, "a", encoding="utf-8") as fp:
+            fp.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} "
+                     f"[pid {os.getpid()}] {msg}\n")
+    except Exception:
+        pass
+
+# ── シングルインスタンス ─────────────────────────────────────────────────────
+#  1) 名前付きミューテックスで「もう動いているか」を判定（プロセスが消えれば
+#     Windows が自動で解放するので、古い状態が残らない）
+#  2) TCP ポートで「前に出して」を伝え、返事 ok が来るかで応答の有無を確かめる
+MUTEX_NAME = "Local\\DesktopLauncher-hirominemoto"
+PID_FILE   = DATA_DIR / "instance.pid"
+_ERROR_ALREADY_EXISTS = 183
+
+def _send_show(port: int = SINGLETON_PORT, timeout: float = 5.0) -> bool:
+    """動作中のランチャーに「表示して」を送る。ok の返事が来たら True。"""
+    try:
+        # 起動したばかりのこちら側が前面に出す権利を持つので、相手に譲る
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY
+    except Exception:
+        pass
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as c:
+            c.settimeout(timeout)
+            c.sendall(b"show")
+            return c.recv(16) == b"ok"
+    except Exception:
+        return False
+
+class SingleInstance:
+    """多重起動防止。acquire() は 'primary' / 'notified' / 'stale' を返す。
+
+    primary  : 自分が最初のインスタンス（ポートで待ち受け開始済み）
+    notified : 既に動いているランチャーが応答し、ウィンドウを前に出した
+    stale    : 動いているはずのランチャーが応答しない（固まっている・古い版など）
+    """
+
+    def __init__(self, port: int = SINGLETON_PORT, mutex_name: str = MUTEX_NAME,
+                 on_show=None, pid_file: Path | None = PID_FILE):
+        self.port       = port
+        self.mutex_name = mutex_name
+        self.on_show    = on_show
+        self.pid_file   = pid_file
+        self._mutex     = None
+        self._srv: socket.socket | None = None
+        self._closed    = False
+
+    # ミューテックス
+    def _create_mutex(self) -> bool:
+        """作成できたら True、既に誰かが持っていたら False。"""
+        self._release_mutex()
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.restype  = ctypes.c_void_p
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        h = k32.CreateMutexW(None, False, self.mutex_name)
+        err = ctypes.get_last_error()
+        self._mutex = h
+        return not (h and err == _ERROR_ALREADY_EXISTS)
+
+    def _release_mutex(self):
+        if self._mutex:
+            try:
+                k32 = ctypes.WinDLL("kernel32")
+                k32.CloseHandle.argtypes = [ctypes.c_void_p]
+                k32.CloseHandle(self._mutex)
+            except Exception:
+                pass
+            self._mutex = None
+
+    def _bind(self) -> bool:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        except (AttributeError, OSError):
+            pass
+        try:
+            srv.bind(("127.0.0.1", self.port))
+        except OSError:
+            srv.close()
+            return False
+        srv.listen(4)
+        self._srv = srv
+        return True
+
+    def acquire(self) -> str:
+        first = self._create_mutex()
+        bound = False
+        if first:
+            for _ in range(8):              # 終了直後の再起動などでポートが一瞬ふさがっている場合
+                if self._bind():
+                    bound = True
+                    break
+                time.sleep(0.25)
+        if first and bound:
+            self._closed = False
+            threading.Thread(target=self._listen, daemon=True,
+                             name="singleton-listener").start()
+            self._write_pid()
+            return "primary"
+        # 他のランチャーが動いている（ミューテックスあり or ポート使用中）
+        self._release_mutex()
+        return "notified" if _send_show(self.port) else "stale"
+
+    def _listen(self):
+        srv = self._srv
+        while not self._closed:
             try:
                 conn, _ = srv.accept()
-                msg = conn.recv(16)
-                conn.close()
-                w = window_ref[0]
-                if msg == b"show" and w:
-                    w.show()
+            except OSError:
+                break                       # close() された
+            try:
+                with conn:
+                    conn.settimeout(2)
+                    msg = conn.recv(16)
+                    if msg == b"show":
+                        # ウィンドウ側が固まっていたら ok を返さない（＝応答なし扱い）
+                        done = threading.Event()
+                        def _do():
+                            try:
+                                if self.on_show:
+                                    self.on_show()
+                            finally:
+                                done.set()
+                        threading.Thread(target=_do, daemon=True).start()
+                        conn.sendall(b"ok" if done.wait(3) else b"busy")
+                    elif msg == b"ping":
+                        conn.sendall(b"ok")
             except Exception:
-                break
+                continue
 
-    threading.Thread(target=_listen, daemon=True).start()
-    return True
+    def _write_pid(self):
+        if self.pid_file:
+            try:
+                self.pid_file.write_text(str(os.getpid()), encoding="utf-8")
+            except Exception:
+                pass
+
+    def close(self):
+        """待ち受けソケット・ミューテックス・PIDファイルを片付ける（何度呼んでもよい）。"""
+        self._closed = True
+        if self._srv:
+            try:
+                self._srv.close()
+            except Exception:
+                pass
+            self._srv = None
+        self._release_mutex()
+        if self.pid_file:
+            try:
+                if self.pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                    self.pid_file.unlink()
+            except Exception:
+                pass
+
+    # 応答しないインスタンスの特定
+    def find_owner_pid(self) -> int | None:
+        """ポートを握っているプロセス、なければ PID ファイルのプロセス。"""
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True,
+                                 text=True, creationflags=_NO_WINDOW).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if (len(parts) >= 5 and parts[1] == f"127.0.0.1:{self.port}"
+                        and parts[3].upper() == "LISTENING"):
+                    return int(parts[4])
+        except Exception:
+            pass
+        if self.pid_file:
+            try:
+                return int(self.pid_file.read_text(encoding="utf-8").strip())
+            except Exception:
+                pass
+        return None
+
+_NO_WINDOW = 0x08000000   # CREATE_NO_WINDOW
+
+def _process_cmdline(pid: int) -> str:
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore",
+            timeout=15, creationflags=_NO_WINDOW)
+        return r.stdout.strip()
+    except Exception:
+        return ""
+
+def _is_launcher_process(pid: int | None) -> bool:
+    """そのプロセスが本当にこのランチャー(main.py)か。違うものは絶対に止めない。"""
+    if not pid or pid == os.getpid():
+        return False
+    return "main.py" in _process_cmdline(pid)
+
+def _kill_process(pid: int) -> bool:
+    r = subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                       capture_output=True, text=True, creationflags=_NO_WINDOW)
+    return r.returncode == 0
+
+def _msgbox(text: str, flags: int) -> int:
+    # MB_SETFOREGROUND | MB_TOPMOST
+    return ctypes.windll.user32.MessageBoxW(None, text, "デスクトップランチャー",
+                                            flags | 0x10000 | 0x40000)
+
+def _handle_stale(inst: SingleInstance) -> bool:
+    """応答しないランチャーがいるとき。持ち主に説明し、了承があれば止めて取り直す。
+    True = 自分が primary になれた。"""
+    pid = inst.find_owner_pid()
+    _log(f"stale instance detected (pid={pid})")
+    if not _is_launcher_process(pid):
+        _msgbox("デスクトップランチャーは既に動いているようですが、応答がありません。\n\n"
+                "タスクバー右下のトレイアイコンから「終了」するか、\n"
+                "パソコンを再起動してから、もう一度開いてください。",
+                0x30)                                    # MB_OK | MB_ICONWARNING
+        return False
+    ans = _msgbox("前に起動したデスクトップランチャー（古い版の可能性があります）が\n"
+                  f"応答しません（プロセス番号 {pid}）。\n\n"
+                  "［はい］ … 古いランチャーを止めて、新しく開き直します\n"
+                  "［いいえ］… 何もしないで閉じます\n\n"
+                  "※ 設定やお気に入りは消えません。",
+                  0x04 | 0x30)                           # MB_YESNO | MB_ICONWARNING
+    if ans != 6:                                         # IDYES
+        return False
+    _kill_process(pid)
+    _log(f"killed stale instance pid={pid}")
+    for _ in range(20):
+        time.sleep(0.25)
+        state = inst.acquire()
+        if state == "primary":
+            return True
+        if state == "notified":      # 別の正常なランチャーが前に出た
+            return False
+    _msgbox("古いランチャーを止められませんでした。\nパソコンを再起動してから開いてください。", 0x10)
+    return False
 
 # ── ショートカット作成 ─────────────────────────────────────────────────────────
 def _ps_escape(s: str) -> str:
@@ -409,16 +617,74 @@ def _build_nippo_text(records: list) -> str:
                      f"{r.get('タスク','')}  {r.get('メモ','')}")
     return "\n".join(lines)
 
-# ── ウィンドウ表示トグル ──────────────────────────────────────────────────────
+# ── ウィンドウ表示 ────────────────────────────────────────────────────────────
+def _show_window(api):
+    """非表示・最小化から戻して前面に出す。"""
+    w = api.window
+    if not w or api._quitting:
+        return
+    w.show()
+    if api._minimized:
+        w.restore()
+        api._minimized = False
+    api._win_visible = True
+
 def _toggle_window(api):
-    if not api.window:
+    if not api.window or api._quitting:
         return
     if api._win_visible:
         api.window.hide()
         api._win_visible = False
     else:
-        api.window.show()
-        api._win_visible = True
+        _show_window(api)
+
+# ── 終了 ──────────────────────────────────────────────────────────────────────
+def _quit_app(api, reason: str = ""):
+    """本当に終了する。トレイ・ホットキー・待ち受けソケットを止めてから
+    ウィンドウを閉じ、最後は必ずプロセスを終わらせる（何度呼んでもよい）。"""
+    with api._quit_lock:
+        if api._quitting:
+            return
+        api._quitting = True
+    _log(f"quit requested ({reason})")
+    # 何かが引っかかっても 5 秒後には必ず終わる
+    wd = threading.Timer(5.0, lambda: (_log("quit watchdog: os._exit"), os._exit(0)))
+    wd.daemon = True
+    wd.start()
+    _cleanup(api)
+    if api.window:
+        try:
+            api.window.destroy()     # closing で _quitting を見て閉じるのを許可
+        except Exception as e:
+            _log(f"destroy failed: {e}")
+    # webview.start() が戻れば、メイン側でも os._exit する
+
+def _cleanup(api):
+    """ウィンドウ以外の後片付け。"""
+    if api._timer_on:
+        try:
+            api.stop_timer("（ランチャー終了時に自動停止）")
+        except Exception as e:
+            _log(f"stop_timer at quit failed: {e}")
+    h = api._hotkey_obj
+    api._hotkey_obj = None
+    if h:
+        try:
+            h.stop()
+        except Exception:
+            pass
+    icon = api._tray_icon
+    api._tray_icon = None
+    if icon:
+        try:
+            icon.stop()
+        except Exception:
+            pass
+    if api._singleton:
+        try:
+            api._singleton.close()
+        except Exception:
+            pass
 
 # ── JS API ────────────────────────────────────────────────────────────────────
 class LauncherAPI:
@@ -433,6 +699,11 @@ class LauncherAPI:
         self._hotkey_error:  str | None = None
         self._hotkey_obj    = None
         self._win_visible   = True
+        self._minimized     = False
+        self._tray_icon     = None
+        self._singleton: "SingleInstance | None" = None
+        self._quitting      = False
+        self._quit_lock     = threading.Lock()
 
     def _on_hotkey(self):
         _toggle_window(self)
@@ -459,6 +730,10 @@ class LauncherAPI:
         return json.dumps({"icon": None, "color": None})
 
     def open_item(self, path: str):
+        path = (path or "").strip()
+        if path.strip("\\/. ") == "" or (len(path) <= 3 and path[1:2] == ":"):
+            # 空・"\\"・"/"・"." やドライブ直下だけのパスはシェルに渡さない
+            return json.dumps({"error": f"開けないパスです:「{path}」"}, ensure_ascii=False)
         try:
             if path.startswith("http://") or path.startswith("https://"):
                 import webbrowser
@@ -485,16 +760,29 @@ class LauncherAPI:
         return "ok"
 
     def remove_item(self, path: str):
-        custom    = self._settings.get("custom_items", [])
+        """ランチャーから外す。追加したアイテムは一覧から削除、デスクトップの
+        アイテムは非表示にするだけ（ファイル自体には一切さわらない）。"""
+        custom     = self._settings.get("custom_items", [])
         was_custom = any(i["path"] == path for i in custom)
         if was_custom:
             self._settings["custom_items"] = [i for i in custom if i["path"] != path]
+            kind = "custom"
         else:
             hidden = self._settings.setdefault("hidden_desktop", [])
             if path not in hidden:
                 hidden.append(path)
-        _save_settings(self._settings)
-        return "ok"
+            kind = "hidden"
+        pinned = self._settings.get("pinned", [])
+        if path in pinned:
+            self._settings["pinned"] = [p for p in pinned if p != path]
+        try:
+            _save_settings(self._settings)
+        except Exception as e:
+            _log(f"remove_item save failed: {e}")
+            return json.dumps({"ok": False, "error": f"保存できませんでした: {e}"},
+                              ensure_ascii=False)
+        _log(f"remove_item {kind}: {path}")
+        return json.dumps({"ok": True, "kind": kind})
 
     def browse_path(self) -> str:
         try:
@@ -597,6 +885,11 @@ class LauncherAPI:
         fname.write_text(text, encoding="utf-8")
         return json.dumps({"text": text, "file": str(fname)}, ensure_ascii=False)
 
+    def quit_app(self):
+        """画面の「終了」ボタンから。JS への返事を先に返してから終了する。"""
+        threading.Thread(target=_quit_app, args=(self, "ui"), daemon=True).start()
+        return "ok"
+
     def hide_window(self):
         if self.window:
             self.window.hide()
@@ -652,6 +945,8 @@ def _run_hotkey(window, api):
         api._hotkey_error = f"pynput: {e}"
         return
     hotkey_str = api._settings.get("hotkey", DEFAULT_HOTKEY)
+    if api._quitting:
+        return
     try:
         h = keyboard.GlobalHotKeys({hotkey_str: lambda: api._on_hotkey()})
         api._hotkey_obj    = h
@@ -682,28 +977,32 @@ def _run_tray(window, api):
             _toggle_window(api)
 
         def on_quit(icon, item):
-            icon.stop()
-            if api.window:
-                api.window.destroy()
+            _quit_app(api, "tray")
 
         menu = pystray.Menu(
             pystray.MenuItem("表示/非表示", on_toggle, default=True),
             pystray.MenuItem("終了", on_quit),
         )
         icon = pystray.Icon("desktop-launcher", img, "デスクトップランチャー", menu)
+        api._tray_icon = icon
         icon.run_detached()
     except Exception as e:
         print(f"[tray] {e}", file=sys.stderr)
 
 # ── エントリポイント ──────────────────────────────────────────────────────────
-if __name__ == "__main__":
+def main():
     _ensure_ico()
+    api = LauncherAPI()
 
-    api        = LauncherAPI()
-    window_ref = [None]
-
-    if not _ensure_singleton(window_ref):
-        sys.exit(0)   # 既に動作中 — show を送信して終了
+    inst = SingleInstance(on_show=lambda: _show_window(api))
+    state = inst.acquire()
+    if state == "notified":
+        _log("already running: brought existing window forward, exiting")
+        os._exit(0)
+    if state == "stale" and not _handle_stale(inst):
+        os._exit(0)
+    api._singleton = inst
+    _log(f"started (primary) {sys.executable} {__file__}")
 
     html_content = UI_HTML.read_text(encoding="utf-8")
 
@@ -717,10 +1016,12 @@ if __name__ == "__main__":
         background_color="#d8c8f5",
         easy_drag=False,
     )
-    api.window    = window
-    window_ref[0] = window
+    api.window = window
 
     def _on_closing():
+        if api._quitting:
+            return True              # 本当の終了 → 閉じてよい
+        # × ボタン → トレイに隠すだけ（プロセスは 1 つのまま）
         api._win_visible = False
         window.hide()
         return False
@@ -731,10 +1032,28 @@ if __name__ == "__main__":
         if not sm.exists():
             threading.Thread(target=_create_start_menu_lnk, daemon=True).start()
 
-    window.events.closing += _on_closing
-    window.events.loaded  += _on_loaded
+    def _on_minimized():
+        api._minimized = True
+
+    def _on_restored():
+        api._minimized = False
+
+    window.events.closing   += _on_closing
+    window.events.loaded    += _on_loaded
+    window.events.minimized += _on_minimized
+    window.events.restored  += _on_restored
 
     threading.Thread(target=_run_tray,   args=(window, api), daemon=True).start()
     threading.Thread(target=_run_hotkey, args=(window, api), daemon=True).start()
 
-    webview.start(debug=False)
+    try:
+        webview.start(debug=False)
+    finally:
+        api._quitting = True
+        _cleanup(api)
+        _log("exited")
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

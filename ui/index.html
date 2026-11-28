@@ -425,6 +425,15 @@ table.rec td.hl{color:var(--text);font-weight:600}
       </div>
     </div>
 
+    <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px;margin-top:14px">
+      <button class="mini-btn" id="quit-btn" onclick="quitApp()" style="font-size:12px;width:100%;justify-content:center;display:flex;color:#c0392b">
+        ⏻ ランチャーを終了する
+      </button>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">
+        ×ボタンは隠すだけです（トレイに残ります）。完全に止めたいときはこちらか、トレイアイコンの「終了」
+      </div>
+    </div>
+
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeSettings()">閉じる</button>
       <button class="btn-p" onclick="saveHotkey()">ホットキーを保存</button>
@@ -664,10 +673,20 @@ async function cFav(){
 }
 
 async function cDel(){
-  if(!ctxPath) return;
-  await api().remove_item(ctxPath);
-  items=items.filter(i=>i.path!==ctxPath);
-  rerender(); ctxPath=null;
+  const path = ctxPath;
+  if(!path) return;
+  ctxPath = null;
+  try {
+    const r = JSON.parse(await api().remove_item(path));
+    if(!r.ok){ toast('⚠ ' + (r.error || '外せませんでした')); return; }
+    const it = items.find(i=>i.path===path);
+    items = items.filter(i=>i.path!==path);
+    rerender();
+    toast(`✓ 「${it ? it.label : path}」をランチャーから外しました` +
+          (r.kind==='hidden' ? '（ファイルはそのまま）' : ''));
+  } catch(e) {
+    toast('⚠ 外せませんでした: ' + (e.message || e));
+  }
 }
 
 function showAdd(){ show('add-dlg'); document.getElementById('add-label').focus(); }
@@ -879,6 +898,11 @@ async function createStartMenuShortcut() {
 }
 
 function closeSettings() { hide('settings-dlg'); }
+
+async function quitApp() {
+  toast('ランチャーを終了します…');
+  try { await api().quit_app(); } catch(e) {}
+}
 </script>
 </body>
 </html>

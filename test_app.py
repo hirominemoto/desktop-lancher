@@ -367,7 +367,7 @@ class TestItemDelete(unittest.TestCase):
             "pinned": [], "hidden_desktop": [],
         }
         import unittest.mock as mock
-        with mock.patch.object(self.m, '_save_settings'):
+        with mock.patch.object(self.m, '_save_settings'), mock.patch.object(self.m, '_log'):
             api = self._make_api(settings)
             api.remove_item("C:\\a.txt")
         self.assertEqual(len(settings["custom_items"]), 1)
@@ -379,7 +379,7 @@ class TestItemDelete(unittest.TestCase):
             "pinned": [], "hidden_desktop": [],
         }
         import unittest.mock as mock
-        with mock.patch.object(self.m, '_save_settings'):
+        with mock.patch.object(self.m, '_save_settings'), mock.patch.object(self.m, '_log'):
             api = self._make_api(settings)
             api.remove_item("C:\\Users\\Public\\Desktop\\shortcut.lnk")
         self.assertIn("C:\\Users\\Public\\Desktop\\shortcut.lnk",
@@ -392,7 +392,7 @@ class TestItemDelete(unittest.TestCase):
             "pinned": [], "hidden_desktop": [path],
         }
         import unittest.mock as mock
-        with mock.patch.object(self.m, '_save_settings'):
+        with mock.patch.object(self.m, '_save_settings'), mock.patch.object(self.m, '_log'):
             api = self._make_api(settings)
             api.remove_item(path)
         self.assertEqual(settings["hidden_desktop"].count(path), 1)
@@ -409,46 +409,244 @@ class TestDefaultHotkey(unittest.TestCase):
         self.assertEqual(main.DEFAULT_HOTKEY, '<ctrl>+<shift>+<space>')
 
 
-class TestSingletonProtocol(unittest.TestCase):
-    def test_show_message_round_trip(self):
-        """show メッセージがソケット経由で正しく送受信される"""
-        import socket, threading, time
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(('127.0.0.1', 0))   # OS に空きポートを割り当てさせる
-        port = srv.getsockname()[1]
+def _free_port():
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class TestSingleInstance(unittest.TestCase):
+    """ミューテックス＋ポートによる多重起動防止（本物の設定・ポートは使わない）"""
+
+    def setUp(self):
+        import main, uuid
+        self.m = main
+        self.port = _free_port()
+        self.mutex = "Local\\DesktopLauncher-test-" + uuid.uuid4().hex
+        self.insts = []
+
+    def tearDown(self):
+        for i in self.insts:
+            i.close()
+
+    def _inst(self, on_show=None):
+        i = self.m.SingleInstance(port=self.port, mutex_name=self.mutex,
+                                  on_show=on_show, pid_file=None)
+        self.insts.append(i)
+        return i
+
+    def test_first_is_primary(self):
+        self.assertEqual(self._inst().acquire(), "primary")
+
+    def test_second_start_brings_first_forward(self):
+        """2回目の起動は既存ウィンドウを前に出すだけ（notified）"""
+        import threading
+        shown = threading.Event()
+        self.assertEqual(self._inst(on_show=shown.set).acquire(), "primary")
+        self.assertEqual(self._inst().acquire(), "notified")
+        self.assertTrue(shown.wait(2))
+
+    def test_hung_instance_is_stale(self):
+        """ウィンドウ側が固まって応答しないときは stale と判定する"""
+        import time
+        self.assertEqual(self._inst(on_show=lambda: time.sleep(6)).acquire(), "primary")
+        self.assertEqual(self._inst().acquire(), "stale")
+
+    def test_foreign_port_holder_is_stale(self):
+        """返事をしない古い版などがポートを持っているときも stale"""
+        import socket
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", self.port))
         srv.listen(1)
-        received = []
-        done_ev  = threading.Event()
+        try:
+            self.assertEqual(self._inst().acquire(), "stale")
+        finally:
+            srv.close()
 
-        def _listen():
-            try:
-                srv.settimeout(3)
-                conn, _ = srv.accept()
-                received.append(conn.recv(16))
-                conn.close()
-            except Exception:
-                pass
-            done_ev.set()
+    def test_close_releases_everything(self):
+        """終了処理のあとは次の起動が primary になれる"""
+        a = self._inst()
+        self.assertEqual(a.acquire(), "primary")
+        a.close()
+        self.assertEqual(self._inst().acquire(), "primary")
 
-        threading.Thread(target=_listen, daemon=True).start()
-        time.sleep(0.05)
+    def test_close_twice_is_safe(self):
+        a = self._inst()
+        a.acquire()
+        a.close()
+        a.close()
 
-        c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        c.settimeout(2)
-        c.connect(('127.0.0.1', port))
-        c.sendall(b'show')
-        c.close()
+    def test_owner_pid_is_this_process(self):
+        a = self._inst()
+        a.acquire()
+        self.assertEqual(a.find_owner_pid(), os.getpid())
 
-        done_ev.wait(timeout=3)
-        srv.close()
-        self.assertEqual(received, [b'show'])
+    def test_never_kill_self_or_unknown(self):
+        self.assertFalse(self.m._is_launcher_process(os.getpid()))
+        self.assertFalse(self.m._is_launcher_process(None))
 
     def test_singleton_port_constant(self):
-        """SINGLETON_PORT が設定されている"""
+        self.assertIsInstance(self.m.SINGLETON_PORT, int)
+        self.assertGreater(self.m.SINGLETON_PORT, 1024)
+
+
+class TestQuit(unittest.TestCase):
+    """終了で トレイ・ホットキー・ソケット・ウィンドウ がすべて止まる"""
+
+    def setUp(self):
         import main
-        self.assertIsInstance(main.SINGLETON_PORT, int)
-        self.assertGreater(main.SINGLETON_PORT, 1024)
+        import unittest.mock as mock
+        self.m = main
+        self.mock = mock
+        api = main.LauncherAPI.__new__(main.LauncherAPI)
+        api._quitting   = False
+        api._quit_lock  = __import__("threading").Lock()
+        api._timer_on   = False
+        api._hotkey_obj = mock.Mock()
+        api._tray_icon  = mock.Mock()
+        api._singleton  = mock.Mock()
+        api.window      = mock.Mock()
+        self.api = api
+        self.hot, self.tray, self.single, self.win = (
+            api._hotkey_obj, api._tray_icon, api._singleton, api.window)
+
+    def _quit(self):
+        with self.mock.patch.object(self.m.threading, "Timer") as T,              self.mock.patch.object(self.m, "_log"):
+            self.m._quit_app(self.api, "test")
+        return T
+
+    def test_quit_stops_everything(self):
+        T = self._quit()
+        self.hot.stop.assert_called_once()
+        self.tray.stop.assert_called_once()
+        self.single.close.assert_called_once()
+        self.win.destroy.assert_called_once()
+        self.assertTrue(self.api._quitting)
+        T.return_value.start.assert_called_once()   # 最後の保険(os._exit)が仕掛けられる
+
+    def test_quit_is_idempotent(self):
+        self._quit()
+        self._quit()
+        self.win.destroy.assert_called_once()
+
+    def test_quit_stops_running_timer(self):
+        self.api._timer_on = True
+        self.api.stop_timer = self.mock.Mock()
+        self._quit()
+        self.api.stop_timer.assert_called_once()
+
+    def test_toggle_ignored_while_quitting(self):
+        self.api._quitting = True
+        self.api._win_visible = False
+        self.m._toggle_window(self.api)
+        self.win.show.assert_not_called()
+
+
+class TestRemoveItemResult(unittest.TestCase):
+    def setUp(self):
+        import main
+        import unittest.mock as mock
+        self.m = main
+        self.p = mock.patch.object(main, "_save_settings")
+        self.p.start()
+        self.l = mock.patch.object(main, "_log")
+        self.l.start()
+
+    def tearDown(self):
+        self.p.stop()
+        self.l.stop()
+
+    def _api(self, settings):
+        api = self.m.LauncherAPI.__new__(self.m.LauncherAPI)
+        api._settings = settings
+        return api
+
+    def test_pinned_web_item_removed_and_unpinned(self):
+        url = "https://example.com/app/"
+        st = {"custom_items": [{"label": "W", "path": url, "source": "custom"}],
+              "pinned": [url], "hidden_desktop": []}
+        r = json.loads(self._api(st).remove_item(url))
+        self.assertEqual(r, {"ok": True, "kind": "custom"})
+        self.assertEqual(st["custom_items"], [])
+        self.assertEqual(st["pinned"], [])
+
+    def test_desktop_item_hidden_file_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "残すファイル.txt"
+            f.write_text("x", encoding="utf-8")
+            st = {"custom_items": [], "pinned": [str(f)], "hidden_desktop": []}
+            r = json.loads(self._api(st).remove_item(str(f)))
+            self.assertEqual(r["kind"], "hidden")
+            self.assertIn(str(f), st["hidden_desktop"])
+            self.assertEqual(st["pinned"], [])
+            self.assertTrue(f.exists(), "デスクトップのファイルは消してはいけない")
+
+    def test_save_error_reported(self):
+        self.m._save_settings.side_effect = OSError("disk full")
+        st = {"custom_items": [{"label": "A", "path": "C:\a.xlsx"}],
+              "pinned": [], "hidden_desktop": []}
+        r = json.loads(self._api(st).remove_item("C:\a.xlsx"))
+        self.assertFalse(r["ok"])
+        self.m._save_settings.side_effect = None
+
+
+class TestOpenItem(unittest.TestCase):
+    """開く処理。本物のファイル・ブラウザは絶対に開かない（すべてモック）"""
+
+    def setUp(self):
+        import main
+        import unittest.mock as mock
+        self.m = main
+        self.sf = mock.patch.object(main.os, "startfile", create=True)
+        self.startfile = self.sf.start()
+        self.wb = mock.patch("webbrowser.open")
+        self.web = self.wb.start()
+        self.api = main.LauncherAPI.__new__(main.LauncherAPI)
+
+    def tearDown(self):
+        self.sf.stop()
+        self.wb.stop()
+
+    def test_root_like_paths_rejected(self):
+        for bad in ["", "  ", "\\", "\\\\", "/", ".", "C:", "C:\\", None]:
+            r = json.loads(self.api.open_item(bad))
+            self.assertIn("error", r, repr(bad))
+        self.startfile.assert_not_called()
+        self.web.assert_not_called()
+
+    def test_existing_file_opened_via_startfile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "台帳.xlsx"
+            f.write_bytes(b"x")
+            r = json.loads(self.api.open_item(str(f)))
+            self.assertEqual(r, {"ok": True})
+            self.startfile.assert_called_once_with(str(f))
+
+    def test_missing_file_reports_error(self):
+        r = json.loads(self.api.open_item(r"C:\存在しない\x.xlsx"))
+        self.assertIn("見つかりません", r["error"])
+        self.startfile.assert_not_called()
+
+    def test_url_goes_to_browser_mock(self):
+        r = json.loads(self.api.open_item("https://example.com/"))
+        self.assertEqual(r, {"ok": True})
+        self.web.assert_called_once()
+
+    def test_owner_excel_items_exist_and_would_open(self):
+        """持ち主の設定にある Excel アイテムのパスが実在し、開く処理に渡る（モック）"""
+        st = Path(__file__).parent / "data" / "settings.json"
+        if not st.exists():
+            self.skipTest("settings.json なし")
+        d = json.loads(st.read_text(encoding="utf-8"))
+        xl = [i["path"] for i in d.get("custom_items", [])
+              if i.get("ext") in (".xlsx", ".xlsm", ".xls")]
+        for p in xl:
+            self.assertTrue(os.path.exists(p), p)
+            self.assertEqual(json.loads(self.api.open_item(p)), {"ok": True})
+        self.assertEqual(self.startfile.call_count, len(xl))
 
 
 if __name__ == "__main__":
