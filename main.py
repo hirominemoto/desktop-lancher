@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""デスクトップランチャー v3.4 — フォルダ移動に対応（ショートカット自動修復）"""
+"""デスクトップランチャー v3.5 — カードの並べ替え（ドラッグ・右クリック）・種類の切り替え（Webアプリ↔Webページ）"""
 
 import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket, time
 from pathlib import Path
@@ -87,7 +87,75 @@ def _migrate_settings_paths(d: dict) -> bool:
             changed = True
         new_pinned.append(np)
     d["pinned"] = new_pinned
+    if isinstance(d.get("kinds"), dict):
+        new_kinds = {}
+        for p, k in d["kinds"].items():
+            np = path_map.get(p, p)
+            if np != p:
+                changed = True
+            new_kinds[np] = k
+        d["kinds"] = new_kinds
+    if "order" in d:
+        new_order = []
+        for p in d.get("order") or []:
+            np = path_map.get(p, p)
+            if np != p:
+                changed = True
+            new_order.append(np)
+        d["order"] = new_order
     return changed
+
+# ── カードの並び順 ────────────────────────────────────────────────────────────
+#  settings["order"] にパスの並びを保存する。並びにないもの（新しく増えたもの）は
+#  元の順番のまま最後に付く。並びにあっても今は無いもの（デスクトップから消えた
+#  もの・非表示にしたもの）は、表示のときに飛ばすだけ。
+def _clean_order(order) -> list:
+    """文字列だけ・重複なしの並びにする。"""
+    out, seen = [], set()
+    if not isinstance(order, list):
+        return out
+    for p in order:
+        if isinstance(p, str) and p and p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+def _apply_order(items: list, order: list) -> list:
+    """items を order の順に並べる。order に無いものは元の順で最後へ。"""
+    pos = {p: i for i, p in enumerate(_clean_order(order))}
+    n = len(pos)
+    return [it for _, it in sorted(enumerate(items),
+                                   key=lambda t: (pos.get(t[1].get("path"), n), t[0]))]
+
+# ── カードの種類（アプリ / Webページ / フォルダ / ファイル） ─────────────────────
+#  ふだんは自動で決める。持ち主が決めたものだけ settings["kinds"] = {パス: 種類} に
+#  保存する（Webアプリを「アプリ」にしたいときなど）。
+KINDS     = ("app", "web", "dir", "file")
+_APP_EXTS = {".exe", ".lnk", ".bat", ".cmd"}
+
+def _is_url(path: str) -> bool:
+    return isinstance(path, str) and (path.startswith("http://") or path.startswith("https://"))
+
+def _auto_kind(item: dict) -> str:
+    """これまでの絞り込みと同じ決め方（フォルダ → URL → アプリの拡張子 → ファイル）。"""
+    if item.get("is_dir"):
+        return "dir"
+    if _is_url(item.get("path", "")):
+        return "web"
+    if item.get("ext", "") in _APP_EXTS:
+        return "app"
+    return "file"
+
+def _clean_kinds(kinds) -> dict:
+    if not isinstance(kinds, dict):
+        return {}
+    return {p: k for p, k in kinds.items() if isinstance(p, str) and p and k in KINDS}
+
+def _merge_order(new_paths, old_order) -> list:
+    """画面から届いた並びを優先し、届かなかった古い並びの分は後ろに残す。"""
+    new = _clean_order(new_paths)
+    s = set(new)
+    return new + [p for p in _clean_order(old_order) if p not in s]
 
 # ── ICO 生成 ─────────────────────────────────────────────────────────────────
 def _ensure_ico():
@@ -522,10 +590,13 @@ def _load_settings() -> dict:
             d["pinned"] = [x for x in d["pinned"] if not _should_skip(Path(x))]
             d.setdefault("recent_tasks", [])
             d.setdefault("hidden_desktop", [])
+            d["order"] = _clean_order(d.get("order", []))
+            d["kinds"] = _clean_kinds(d.get("kinds", {}))
             return d
         except Exception:
             pass
-    return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": []}
+    return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": [],
+            "order": [], "kinds": {}}
 
 def _save_settings(d: dict):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -820,14 +891,40 @@ class LauncherAPI:
         custom  = self._settings.get("custom_items", [])
         hidden  = set(self._settings.get("hidden_desktop", []))
         pinned  = set(self._settings.get("pinned", []))
+        kinds   = _clean_kinds(self._settings.get("kinds", {}))
         result  = []
         for it in desktop + custom:
             if it.get("source") == "desktop" and it["path"] in hidden:
                 continue
             d = dict(it)
             d["pinned"] = d["path"] in pinned
+            d["kind_auto"] = _auto_kind(d)
+            d["kind"] = kinds.get(d["path"], d["kind_auto"])
+            d["kind_custom"] = d["path"] in kinds
             result.append(d)
+        result = _apply_order(result, self._settings.get("order", []))
         return json.dumps(result, ensure_ascii=False)
+
+    def save_order(self, paths, path=None, pinned=None):
+        """カードの並び順を保存する。path と pinned があれば、そのカードの
+        お気に入りも同時に切り替える（区切りをまたいでドラッグしたとき）。"""
+        if not isinstance(paths, list):
+            return json.dumps({"ok": False, "error": "並び順の形がおかしいです"},
+                              ensure_ascii=False)
+        self._settings["order"] = _merge_order(paths, self._settings.get("order", []))
+        if isinstance(path, str) and path and isinstance(pinned, bool):
+            pl = self._settings.setdefault("pinned", [])
+            if pinned and path not in pl:
+                pl.append(path)
+            elif not pinned and path in pl:
+                self._settings["pinned"] = [p for p in pl if p != path]
+        try:
+            _save_settings(self._settings)
+        except Exception as e:
+            _log(f"save_order failed: {e}")
+            return json.dumps({"ok": False, "error": f"保存できませんでした: {e}"},
+                              ensure_ascii=False)
+        return json.dumps({"ok": True})
 
     def get_icon(self, path: str):
         b64 = _shell_icon_b64(path)
@@ -854,7 +951,7 @@ class LauncherAPI:
         except Exception as e:
             return json.dumps({"error": str(e)}, ensure_ascii=False)
 
-    def add_custom_item(self, label: str, path: str, is_web: bool = False):
+    def add_custom_item(self, label: str, path: str, is_web: bool = False, kind=None):
         path   = _clean_path(path)
         is_web = path.startswith("http://") or path.startswith("https://")
         item   = {"label": label.strip() or Path(path).stem, "path": path,
@@ -862,8 +959,30 @@ class LauncherAPI:
                   "ext": "" if is_web else Path(path).suffix.lower(),
                   "custom_icon": False}
         self._settings.setdefault("custom_items", []).append(item)
+        if kind in KINDS:                       # 追加の画面で種類を選んだときだけ保存
+            self._settings.setdefault("kinds", {})[path] = kind
         _save_settings(self._settings)
         return "ok"
+
+    def set_kind(self, path: str, kind=None):
+        """カードの種類を決める。kind が空なら自動に戻す。"""
+        if not isinstance(path, str) or not path:
+            return json.dumps({"ok": False, "error": "カードが見つかりません"}, ensure_ascii=False)
+        kinds = self._settings.setdefault("kinds", {})
+        if kind in KINDS:
+            kinds[path] = kind
+        elif not kind:
+            kinds.pop(path, None)
+        else:
+            return json.dumps({"ok": False, "error": f"知らない種類です: {kind}"},
+                              ensure_ascii=False)
+        try:
+            _save_settings(self._settings)
+        except Exception as e:
+            _log(f"set_kind failed: {e}")
+            return json.dumps({"ok": False, "error": f"保存できませんでした: {e}"},
+                              ensure_ascii=False)
+        return json.dumps({"ok": True, "kind": kinds.get(path), "custom": path in kinds})
 
     def remove_item(self, path: str):
         """ランチャーから外す。追加したアイテムは一覧から削除、デスクトップの
@@ -881,6 +1000,11 @@ class LauncherAPI:
         pinned = self._settings.get("pinned", [])
         if path in pinned:
             self._settings["pinned"] = [p for p in pinned if p != path]
+        order = self._settings.get("order", [])
+        if path in order:
+            self._settings["order"] = [p for p in order if p != path]
+        if kind == "custom":
+            self._settings.get("kinds", {}).pop(path, None)
         try:
             _save_settings(self._settings)
         except Exception as e:

@@ -791,5 +791,245 @@ class TestShortcutRepair(unittest.TestCase):
         self.assertEqual(info["work"], str(self.new_app))
         self.assertFalse(self.m._lnk_needs_repair(info, self.new_app))
 
+
+class _TempSettingsCase(unittest.TestCase):
+    """一時フォルダのデスクトップ・設定ファイルを使う（本物の data\\settings.json には触らない）。"""
+    FILES: tuple = ()
+    DIRS: tuple = ()
+
+    def setUp(self):
+        import main
+        import unittest.mock as mock
+        self.m = main
+        self.tmp = tempfile.mkdtemp()
+        self.desk = Path(self.tmp) / "desk"
+        self.desk.mkdir()
+        for n in self.DIRS:
+            (self.desk / n).mkdir()
+        for n in self.FILES:
+            (self.desk / n).write_text("x", encoding="utf-8")
+        self.settings_file = Path(self.tmp) / "data" / "settings.json"
+        self.patches = [
+            mock.patch.object(main, "DESKTOP_PATHS", [(self.desk, "")]),
+            mock.patch.object(main, "SETTINGS", self.settings_file),
+            mock.patch.object(main, "DATA_DIR", self.settings_file.parent),
+            mock.patch.object(main, "_log"),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _p(self, name):
+        return str(self.desk / name)
+
+    def _api(self, settings=None):
+        if settings is not None:
+            self.m._save_settings(settings)
+        api = self.m.LauncherAPI.__new__(self.m.LauncherAPI)
+        api._settings = self.m._load_settings()
+        return api
+
+    def _paths(self, api):
+        return [i["path"] for i in json.loads(api.get_items())]
+
+
+class TestCardOrder(_TempSettingsCase):
+    """カードの並び順（保存・読み込み・混ぜ方）"""
+    FILES = ("a.txt", "b.txt", "c.txt")
+    EMPTY = {"custom_items": [], "pinned": [], "hidden_desktop": []}
+
+    def test_uses_temp_settings_only(self):
+        real = Path(__file__).resolve().parent / "data" / "settings.json"
+        self.assertNotEqual(self.m.SETTINGS, real)
+
+    # 純粋な関数
+    def test_apply_order_unknown_go_last_in_original_order(self):
+        items = [{"path": p} for p in "abcde"]
+        out = self.m._apply_order(items, ["d", "b"])
+        self.assertEqual([i["path"] for i in out], ["d", "b", "a", "c", "e"])
+
+    def test_apply_order_skips_missing(self):
+        out = self.m._apply_order([{"path": "a"}, {"path": "b"}], ["gone", "b", "gone2", "a"])
+        self.assertEqual([i["path"] for i in out], ["b", "a"])
+
+    def test_apply_order_empty_keeps_today(self):
+        items = [{"path": p} for p in "cab"]
+        self.assertEqual(self.m._apply_order(items, []), items)
+
+    def test_merge_order_keeps_unsent_old_entries(self):
+        self.assertEqual(self.m._merge_order(["b", "a"], ["a", "x", "b", "y"]),
+                         ["b", "a", "x", "y"])
+
+    def test_clean_order_drops_junk_and_duplicates(self):
+        self.assertEqual(self.m._clean_order(["a", 3, None, "", "a", "b"]), ["a", "b"])
+        self.assertEqual(self.m._clean_order("abc"), [])
+
+    # 保存と読み込み
+    def test_old_settings_without_order_load_as_today(self):
+        api = self._api(dict(self.EMPTY))
+        self.assertEqual(api._settings["order"], [])
+        self.assertEqual(self._paths(api), [self._p("a.txt"), self._p("b.txt"), self._p("c.txt")])
+
+    def test_save_order_persists_after_restart(self):
+        api = self._api(dict(self.EMPTY))
+        want = [self._p("c.txt"), self._p("a.txt"), self._p("b.txt")]
+        self.assertEqual(json.loads(api.save_order(want)), {"ok": True})
+        self.assertEqual(self._paths(self._api()), want)          # 読み直し＝再起動
+        saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["order"], want)
+
+    def test_new_desktop_item_goes_last(self):
+        order = [self._p("c.txt"), self._p("b.txt"), self._p("a.txt")]
+        api = self._api({**self.EMPTY, "order": order})
+        (self.desk / "0new.txt").write_text("x", encoding="utf-8")   # 名前順なら先頭のもの
+        self.assertEqual(self._paths(api), order + [self._p("0new.txt")])
+
+    def test_new_custom_item_goes_last(self):
+        api = self._api({**self.EMPTY, "order": [self._p("b.txt"), self._p("a.txt")]})
+        api.add_custom_item("W", "https://example.com/")
+        self.assertEqual(self._paths(api)[-1], "https://example.com/")
+
+    def test_removed_desktop_item_skipped_then_back_in_place(self):
+        order = [self._p("c.txt"), self._p("b.txt"), self._p("a.txt")]
+        api = self._api({**self.EMPTY, "order": order})
+        (self.desk / "b.txt").unlink()
+        self.assertEqual(self._paths(api), [self._p("c.txt"), self._p("a.txt")])
+        (self.desk / "b.txt").write_text("x", encoding="utf-8")
+        self.assertEqual(self._paths(api), order)
+
+    def test_hidden_items_stay_hidden_and_order_kept(self):
+        order = [self._p("c.txt"), self._p("b.txt"), self._p("a.txt")]
+        api = self._api({**self.EMPTY, "order": order, "hidden_desktop": [self._p("b.txt")]})
+        self.assertEqual(self._paths(api), [self._p("c.txt"), self._p("a.txt")])
+        api.save_order([self._p("a.txt"), self._p("c.txt")])      # 見えている分だけ届く
+        self.assertEqual(api._settings["order"],
+                         [self._p("a.txt"), self._p("c.txt"), self._p("b.txt")])
+        self.assertEqual(self._paths(api), [self._p("a.txt"), self._p("c.txt")])
+
+    def test_system_files_still_skipped(self):
+        (self.desk / "desktop.ini").write_text("x", encoding="utf-8")
+        api = self._api({**self.EMPTY, "order": [self._p("desktop.ini"), self._p("a.txt")]})
+        self.assertNotIn(self._p("desktop.ini"), self._paths(api))
+
+    def test_quoted_paths_cleaned_in_order(self):
+        url = "https://example.com/"
+        api = self._api({"custom_items": [{"label": "W", "path": f'"{url}"', "source": "custom"}],
+                         "pinned": [f'"{url}"'], "hidden_desktop": [],
+                         "order": [f'"{url}"', self._p("a.txt")]})
+        self.assertEqual(api._settings["order"], [url, self._p("a.txt")])
+        self.assertEqual(self._paths(api)[:2], [url, self._p("a.txt")])
+
+    def test_save_order_with_pin_change(self):
+        api = self._api(dict(self.EMPTY))
+        order = [self._p("b.txt"), self._p("a.txt"), self._p("c.txt")]
+        api.save_order(order, self._p("b.txt"), True)
+        self.assertEqual(api._settings["pinned"], [self._p("b.txt")])
+        self.assertTrue(json.loads(api.get_items())[0]["pinned"])
+        api.save_order(order, self._p("b.txt"), False)
+        self.assertEqual(api._settings["pinned"], [])
+
+    def test_save_order_bad_input(self):
+        api = self._api(dict(self.EMPTY))
+        self.assertFalse(json.loads(api.save_order("abc"))["ok"])
+        self.assertEqual(api._settings["order"], [])
+
+    def test_save_order_reports_save_error(self):
+        import unittest.mock as mock
+        api = self._api(dict(self.EMPTY))
+        with mock.patch.object(self.m, "_save_settings", side_effect=OSError("disk full")):
+            self.assertFalse(json.loads(api.save_order([self._p("a.txt")]))["ok"])
+
+    def test_remove_item_drops_from_order(self):
+        api = self._api({**self.EMPTY, "order": [self._p("b.txt"), self._p("a.txt")]})
+        api.remove_item(self._p("b.txt"))
+        self.assertEqual(api._settings["order"], [self._p("a.txt")])
+
+
+class TestCardKind(_TempSettingsCase):
+    """カードの種類（アプリ / Webページ / フォルダ / ファイル）"""
+    FILES = ("表.xlsx", "アプリ.lnk")
+    DIRS = ("フォルダ",)
+    URL = "https://app.example/"
+
+    def _custom(self, path=None, **extra):
+        path = path or self.URL
+        return {"custom_items": [{"label": "A", "path": path, "source": "custom", "ext": ""}],
+                "pinned": [], "hidden_desktop": [], **extra}
+
+    def _kinds(self, api):
+        return {(i["path"] if i["path"].startswith("http") else Path(i["path"]).name):
+                (i["kind"], i["kind_custom"]) for i in json.loads(api.get_items())}
+
+    def test_auto_kind_same_as_before(self):
+        ak = self.m._auto_kind
+        self.assertEqual(ak({"is_dir": True, "path": "C:\\x"}), "dir")
+        self.assertEqual(ak({"path": "https://a/", "ext": ""}), "web")
+        self.assertEqual(ak({"path": "C:\\a.lnk", "ext": ".lnk"}), "app")
+        self.assertEqual(ak({"path": "C:\\a.bat", "ext": ".bat"}), "app")
+        self.assertEqual(ak({"path": "C:\\a.xlsx", "ext": ".xlsx"}), "file")
+
+    def test_old_settings_keep_automatic_kinds(self):
+        api = self._api(self._custom())
+        self.assertEqual(api._settings["kinds"], {})
+        k = self._kinds(api)
+        self.assertEqual(k[self.URL], ("web", False), "勝手にアプリへ変えない")
+        self.assertEqual(k["フォルダ"], ("dir", False))
+        self.assertEqual(k["表.xlsx"], ("file", False))
+        self.assertEqual(k["アプリ.lnk"], ("app", False))
+
+    def test_set_kind_web_app_persists(self):
+        api = self._api(self._custom())
+        self.assertEqual(json.loads(api.set_kind(self.URL, "app")),
+                         {"ok": True, "kind": "app", "custom": True})
+        self.assertEqual(self._kinds(self._api())[self.URL], ("app", True))
+        saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["kinds"], {self.URL: "app"})
+
+    def test_set_kind_back_to_auto(self):
+        api = self._api(self._custom(kinds={self.URL: "app"}))
+        self.assertFalse(json.loads(api.set_kind(self.URL, None))["custom"])
+        self.assertEqual(self._kinds(api)[self.URL], ("web", False))
+        self.assertEqual(api._settings["kinds"], {})
+
+    def test_set_kind_rejects_unknown(self):
+        api = self._api(self._custom())
+        self.assertFalse(json.loads(api.set_kind("C:\\a", "game"))["ok"])
+        self.assertFalse(json.loads(api.set_kind("", "app"))["ok"])
+        self.assertEqual(api._settings["kinds"], {})
+
+    def test_desktop_item_kind_can_change(self):
+        api = self._api(self._custom())
+        api.set_kind(self._p("表.xlsx"), "app")
+        self.assertEqual(self._kinds(api)["表.xlsx"], ("app", True))
+
+    def test_add_with_kind(self):
+        api = self._api({"custom_items": [], "pinned": [], "hidden_desktop": []})
+        api.add_custom_item("経費", "https://keihi.example/", True, "app")
+        api.add_custom_item("ニュース", "https://news.example/", True, None)
+        k = self._kinds(api)
+        self.assertEqual(k["https://keihi.example/"], ("app", True))
+        self.assertEqual(k["https://news.example/"], ("web", False))
+
+    def test_bad_kinds_in_file_ignored(self):
+        api = self._api(self._custom(kinds={"C:\\a": "game", "C:\\b": "app", "": "web"}))
+        self.assertEqual(api._settings["kinds"], {"C:\\b": "app"})
+        api2 = self._api(self._custom(kinds=["oops"]))
+        self.assertEqual(api2._settings["kinds"], {})
+
+    def test_quoted_path_migrates_kind(self):
+        api = self._api(self._custom(path=f'"{self.URL}"', kinds={f'"{self.URL}"': "app"}))
+        self.assertEqual(api._settings["kinds"], {self.URL: "app"})
+        self.assertEqual(self._kinds(api)[self.URL], ("app", True))
+
+    def test_remove_custom_item_drops_kind(self):
+        api = self._api(self._custom(kinds={self.URL: "app"}))
+        api.remove_item(self.URL)
+        self.assertEqual(api._settings["kinds"], {})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -202,6 +202,42 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 }
 .tile:hover .tile-menu{display:flex}
 
+/* ── DRAG & DROP (並べ替え) ────────────────────────────── */
+body.dragging, body.dragging *{cursor:grabbing !important}
+body.dragging .tile:hover{transform:none;box-shadow:0 2px 10px rgba(80,50,150,.08)}
+body.dragging .tile-menu{display:none !important}
+.tile.drag-src{opacity:.3;transform:scale(.94) !important;box-shadow:none !important}
+#drag-ghost{
+  position:fixed;left:0;top:0;z-index:960;pointer-events:none;margin:0;
+  opacity:.94;transform-origin:center;overflow:visible;
+  box-shadow:0 14px 34px rgba(60,30,120,.28) !important;
+  transition:none !important;
+}
+#drag-ghost .drag-hint{
+  position:absolute;left:50%;bottom:-24px;transform:translateX(-50%);
+  background:var(--accent);color:#fff;font-size:10px;font-weight:700;
+  padding:2px 8px;border-radius:9px;white-space:nowrap;
+}
+#drop-ind{
+  position:fixed;z-index:955;pointer-events:none;width:4px;border-radius:2px;
+  background:var(--accent);box-shadow:0 0 0 3px rgba(124,95,200,.22);
+  display:none;transition:left .08s,top .08s;
+}
+#drop-ind.on{display:block}
+.fav-grid,.main-grid{border-radius:12px;transition:background .15s,box-shadow .15s}
+.fav-grid.drop-sec,.main-grid.drop-sec,.drop-zone.drop-sec{
+  background:rgba(124,95,200,.1);box-shadow:0 0 0 2px rgba(124,95,200,.35);
+}
+.drop-zone{
+  display:none;border:2px dashed rgba(124,95,200,.4);border-radius:12px;
+  padding:16px;text-align:center;font-size:12px;color:var(--muted);margin-bottom:8px;
+}
+body.dragging .drop-zone{display:block}
+.tile.flip{transition:transform .22s ease !important}
+.tile img{-webkit-user-drag:none;pointer-events:none}
+.reorder-hint{font-size:10px;color:var(--muted);margin:8px 0 0;opacity:.8}
+.ctx-sep{height:1px;background:rgba(90,60,160,.12);margin:4px 6px}
+
 /* skeleton */
 .skel{
   background:rgba(90,60,160,.07);border-radius:var(--r-tile);
@@ -333,7 +369,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
         <span class="chip"    data-f="app"  onclick="setFilter('app',this)">アプリ</span>
         <span class="chip"    data-f="dir"  onclick="setFilter('dir',this)">フォルダ</span>
         <span class="chip"    data-f="file" onclick="setFilter('file',this)">ファイル</span>
-        <span class="chip"    data-f="web"  onclick="setFilter('web',this)">Web</span>
+        <span class="chip"    data-f="web"  onclick="setFilter('web',this)">Webページ</span>
       </div>
     </div>
     <div id="grid"></div>
@@ -344,8 +380,16 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <div id="ctx">
   <div class="ctx-i" onclick="cOpen()">🚀 開く</div>
   <div class="ctx-i" onclick="cFav()">★ お気に入り切り替え</div>
+  <div class="ctx-i" onclick="cKind()">🏷 種類を変える</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-i" onclick="cMove('left')">◀ 左へ</div>
+  <div class="ctx-i" onclick="cMove('right')">▶ 右へ</div>
+  <div class="ctx-i" onclick="cMove('first')">⏮ 先頭へ</div>
+  <div class="ctx-i" onclick="cMove('last')">⏭ 最後へ</div>
+  <div class="ctx-sep"></div>
   <div class="ctx-i red" onclick="cDel()">✕ ランチャーから外す</div>
 </div>
+<div id="drop-ind"></div>
 
 <!-- Add dialog -->
 <div class="overlay" id="add-dlg" style="display:none" onclick="if(event.target===this)closeAdd()">
@@ -358,9 +402,35 @@ table.rec td.hl{color:var(--text);font-weight:600}
       <button class="mini-btn" onclick="browseFile()" title="ファイルを参照">📂</button>
       <button class="mini-btn" onclick="browseFolder()" title="フォルダを参照">📁</button>
     </div>
+    <div style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)">
+      種類
+      <select id="add-kind" style="flex:1;background:rgba(255,255,255,.75);border:1px solid rgba(90,60,160,.18);border-radius:10px;padding:7px 9px;color:var(--text);font-size:13px;font-family:inherit;outline:none">
+        <option value="">自動（URLは Webページ）</option>
+        <option value="app">アプリ（Webアプリもこちら）</option>
+        <option value="web">Webページ</option>
+        <option value="dir">フォルダ</option>
+        <option value="file">ファイル</option>
+      </select>
+    </div>
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeAdd()">キャンセル</button>
       <button class="btn-p" onclick="confirmAdd()">追加</button>
+    </div>
+  </div>
+</div>
+
+<!-- Kind dialog（種類を変える） -->
+<div class="overlay" id="kind-dlg" style="display:none" onclick="if(event.target===this)closeKind()">
+  <div class="dlg" style="max-width:380px;width:90vw">
+    <h3>🏷 種類を変える</h3>
+    <p id="kind-name" style="font-size:12px;color:var(--muted);margin-bottom:12px;word-break:break-all"></p>
+    <div id="kind-btns" style="display:grid;grid-template-columns:1fr 1fr;gap:7px"></div>
+    <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">
+      Webアプリは「アプリ」にすると、アプリの絞り込みに出ます（カードに小さく「Web」と付きます）。
+    </div>
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="setKind('')" id="kind-auto">自動に戻す</button>
+      <button class="btn-c" onclick="closeKind()">閉じる</button>
     </div>
   </div>
 </div>
@@ -481,9 +551,20 @@ function tileColor(it, idx){
   if(it.path && (it.path.startsWith('http://')||it.path.startsWith('https://'))) return '#fce7f3';
   return EXT_C[it.ext] || PASTEL[idx % PASTEL.length];
 }
+function isUrl(p){ return !!p && (p.startsWith('http://')||p.startsWith('https://')); }
+// 種類（Python が決めた kind。古い画面データ用に、無ければここで同じ決め方をする）
+function kindOf(it){
+  if(it.kind) return it.kind;
+  if(it.is_dir) return 'dir';
+  if(isUrl(it.path)) return 'web';
+  if(['.exe','.lnk','.bat','.cmd'].includes(it.ext)) return 'app';
+  return 'file';
+}
+const KIND_NAME = {app:'アプリ', web:'Webページ', dir:'フォルダ', file:'ファイル'};
 function tileEmoji(it){
   if(it.is_dir) return '📁';
-  if(it.path && (it.path.startsWith('http://')||it.path.startsWith('https://'))) return '🌐';
+  if(isUrl(it.path) && kindOf(it)==='app') return '🧩';
+  if(isUrl(it.path)) return '🌐';
   return EXT_E[it.ext] || '📄';
 }
 function lighten(hex, f){
@@ -580,10 +661,7 @@ function filtered(){
   const q = (document.getElementById('search-input').value||'').toLowerCase();
   return items.filter(it=>{
     if(filter==='fav'  && !it.pinned) return false;
-    if(filter==='app'  && !['.exe','.lnk','.bat','.cmd'].includes(it.ext)) return false;
-    if(filter==='dir'  && !it.is_dir) return false;
-    if(filter==='file' && (it.is_dir||it.path?.startsWith('http')||['.exe','.lnk','.bat','.cmd'].includes(it.ext))) return false;
-    if(filter==='web'  && !it.path?.startsWith('http')) return false;
+    if(['app','dir','file','web'].includes(filter) && kindOf(it)!==filter) return false;
     if(q && !it.label.toLowerCase().includes(q) && !it.path.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -596,18 +674,25 @@ function rerender(){
   let html='';
 
   if(favs.length){
-    html += `<div class="sec-label">★ お気に入り</div><div class="fav-grid">`;
+    html += `<div class="sec-label">★ お気に入り</div><div class="fav-grid" data-sec="fav">`;
     favs.forEach((it,i)=>{ html+=tileHtml(it,i,true); });
     html += '</div>';
+  } else if(list.length){
+    // ドラッグ中だけ見える「お気に入りへ入れる」場所
+    html += `<div class="drop-zone" data-sec="fav">★ ここに落とすと お気に入り に入ります</div>`;
   }
   if(others.length){
     if(favs.length) html += `<div class="sec-label">アイテム</div>`;
-    html += `<div class="main-grid">`;
+    html += `<div class="main-grid" data-sec="main">`;
     others.forEach((it,i)=>{ html+=tileHtml(it,i,false); });
     html += '</div>';
+  } else if(list.length){
+    html += `<div class="drop-zone" data-sec="main">ここに落とすと お気に入り から外れます</div>`;
   }
   if(!list.length){
     html='<div style="text-align:center;padding:36px;color:rgba(20,10,55,.35);font-size:13px">アイテムが見つかりません</div>';
+  } else if(isNarrowed()){
+    html += '<div class="reorder-hint">絞り込み中に並べ替えると、表示中のカードどうしの順番だけが変わります（隠れているカードの順番はそのまま）</div>';
   }
 
   document.getElementById('grid').innerHTML=html;
@@ -622,13 +707,16 @@ function rerender(){
 
 function tileHtml(it, idx, fav){
   const ep2 = esc(it.path);
-  const color = tileColor(it, idx);
+  const color = tileColor(it, strHash(it.path||''));   // 並べ替えても色が変わらないようにパスから決める
   const emoji = tileEmoji(it);
   const star = it.pinned ? '<div class="tile-star">★</div>' : '';
-  const badge = it.badge ? `<div class="tile-badge">${esc(it.badge)}</div>` : '';
+  // Webアプリ（URL で種類がアプリ）には小さく「Web」と出して、パソコンのアプリと見分ける
+  const bText = it.badge || (isUrl(it.path) && kindOf(it)==='app' ? 'Web' : '');
+  const badge = bText ? `<div class="tile-badge">${esc(bText)}</div>` : '';
   return `<div class="tile${fav?' fav':''}" data-p="${ep2}"
     style="--tc:${color}"
-    onclick="openIt(this.dataset.p)"
+    onclick="tileClick(this)"
+    onpointerdown="dragDown(event,this)"
     oncontextmenu="showCtx(event,this.dataset.p)">
     ${star}${badge}
     <div class="tile-icon">${emoji}</div>
@@ -644,6 +732,232 @@ function setFilter(f, el){
   rerender();
 }
 
+function strHash(s){ let h=0; for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; } return Math.abs(h); }
+function isNarrowed(){
+  return (filter!=='all' && filter!=='fav') || !!(document.getElementById('search-input').value||'').trim();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  並べ替え
+//   items（全部のカード）の並びを直接入れ替える。絞り込み中でも、
+//   表示中の隣のカードの前後に差し込むだけなので、隠れているカード
+//   どうしの順番は変わらない。
+// ═══════════════════════════════════════════════════════════
+// path のカードを、refPath のカードの前(after=false)/後(after=true)へ。
+// toFav が true/false ならお気に入りも切り替える。refPath=null なら位置はそのまま。
+async function moveCard(path, refPath, after, toFav){
+  const it = items.find(i=>i.path===path);
+  if(!it) return;
+  const before = items.map(i=>i.path).join('\n');
+  const wasPinned = !!it.pinned;
+  if(refPath && refPath!==path){
+    const from = items.indexOf(it);
+    items.splice(from,1);
+    let to = items.findIndex(i=>i.path===refPath);
+    if(to<0){ items.splice(from,0,it); }
+    else { items.splice(after?to+1:to, 0, it); }
+  }
+  const pinChange = (typeof toFav==='boolean' && toFav!==wasPinned);
+  if(pinChange) it.pinned = toFav;
+  if(!pinChange && items.map(i=>i.path).join('\n')===before) return;   // 何も変わらない
+  rerenderAnimated();
+  try{
+    const r = JSON.parse(await api().save_order(items.map(i=>i.path),
+                         pinChange ? path : null, pinChange ? toFav : null));
+    if(!r.ok){ toast('⚠ ' + (r.error||'並び順を保存できませんでした')); return; }
+    if(pinChange) toast(toFav ? `★ 「${it.label}」をお気に入りに入れました` : `「${it.label}」をお気に入りから外しました`);
+  }catch(e){ toast('⚠ 並び順を保存できませんでした'); }
+}
+
+// 並べ替えのあと、カードがスッと動くように見せる（FLIP）
+function rerenderAnimated(){
+  const old = {};
+  document.querySelectorAll('#grid .tile').forEach(t=>{ old[t.dataset.p]=t.getBoundingClientRect(); });
+  rerender();
+  const moved=[];
+  document.querySelectorAll('#grid .tile').forEach(t=>{
+    const o=old[t.dataset.p]; if(!o) return;
+    const n=t.getBoundingClientRect();
+    const dx=o.left-n.left, dy=o.top-n.top;
+    if(Math.abs(dx)<1 && Math.abs(dy)<1) return;
+    t.style.transition='none';
+    t.style.transform=`translate(${dx}px,${dy}px)`;
+    moved.push(t);
+  });
+  if(!moved.length) return;
+  void document.body.offsetWidth;   // 位置を確定させてから動かす
+  moved.forEach(t=>{
+    t.classList.add('flip');
+    t.style.transition=''; t.style.transform='';
+    setTimeout(()=>t.classList.remove('flip'), 260);
+  });
+}
+
+// 右クリックの「左へ / 右へ / 先頭へ / 最後へ」（同じ区切りの、表示中のカードの中で動かす）
+function cMove(kind){
+  const path = ctxPath;
+  if(!path) return;
+  const it = items.find(i=>i.path===path);
+  if(!it) return;
+  const sec = filtered().filter(i=>!!i.pinned===!!it.pinned);
+  const k = sec.findIndex(i=>i.path===path);
+  const last = sec.length-1;
+  let ref=null, after=false;
+  if(kind==='left'  && k>0)    { ref=sec[k-1]; after=false; }
+  if(kind==='right' && k<last) { ref=sec[k+1]; after=true; }
+  if(kind==='first' && k>0)    { ref=sec[0];   after=false; }
+  if(kind==='last'  && k<last) { ref=sec[last]; after=true; }
+  if(!ref){ toast(kind==='left'||kind==='first' ? 'もう先頭です' : 'もう最後です'); return; }
+  moveCard(path, ref.path, after, null);
+}
+
+// ── ドラッグ（マウスを押したまま 6px 以上動かすと始まる。少しなら普通のクリック）
+let drag = null, suppressClick = false;
+
+function tileClick(el){
+  if(suppressClick){ suppressClick=false; return; }
+  openIt(el.dataset.p);
+}
+
+function dragDown(e, tile){
+  if(e.button!==0 || e.target.closest('.tile-menu')) return;
+  drag = {path: tile.dataset.p, tile, sx: e.clientX, sy: e.clientY,
+          id: e.pointerId, started: false, target: null};
+  document.addEventListener('pointermove', dragMove);
+  document.addEventListener('pointerup', dragUp);
+  document.addEventListener('pointercancel', dragCancel);
+}
+
+function dragStart(e){
+  const t = drag.tile, r = t.getBoundingClientRect();
+  drag.started = true;
+  drag.ox = e.clientX - r.left; drag.oy = e.clientY - r.top;
+  drag.fromFav = !!items.find(i=>i.path===drag.path)?.pinned;
+  const g = t.cloneNode(true);
+  g.id='drag-ghost'; g.removeAttribute('onclick'); g.removeAttribute('onpointerdown');
+  g.removeAttribute('oncontextmenu'); g.removeAttribute('data-p');
+  g.style.width=r.width+'px'; g.style.height=r.height+'px';
+  const hint=document.createElement('div'); hint.className='drag-hint'; hint.style.display='none';
+  g.appendChild(hint);
+  document.body.appendChild(g);
+  drag.ghost=g; drag.hint=hint;
+  t.classList.add('drag-src');
+  document.body.classList.add('dragging');
+  document.getElementById('ctx').classList.remove('on');
+  try{ t.setPointerCapture(drag.id); }catch(_){}
+  autoScroll();
+}
+
+function dragMove(e){
+  if(!drag) return;
+  if(!drag.started){
+    if(Math.hypot(e.clientX-drag.sx, e.clientY-drag.sy) < 6) return;
+    dragStart(e);
+  }
+  e.preventDefault();
+  drag.x=e.clientX; drag.y=e.clientY;
+  drag.ghost.style.transform =
+    `translate(${e.clientX-drag.ox}px,${e.clientY-drag.oy}px) rotate(2deg) scale(1.05)`;
+  updateDropTarget();
+}
+
+// 指の下にあるカード／区切りから、落とす場所を決めて目印を出す
+function updateDropTarget(){
+  const ind = document.getElementById('drop-ind');
+  document.querySelectorAll('.drop-sec').forEach(el=>el.classList.remove('drop-sec'));
+  ind.classList.remove('on');
+  drag.target = null;
+  const el = document.elementFromPoint(drag.x, drag.y);
+  if(!el || !el.closest('#grid')){ drag.hint.style.display='none'; return; }
+  const secEl = el.closest('[data-sec]');
+  let tile = el.closest('.tile');
+  let sec = secEl ? secEl.dataset.sec : null;
+  let ref=null, after=false;
+
+  if(tile && tile!==drag.tile){
+    const r = tile.getBoundingClientRect();
+    after = drag.x > r.left + r.width/2;
+    ref = tile.dataset.p;
+    sec = tile.closest('[data-sec]')?.dataset.sec || sec;
+    showInd(r, after);
+  } else if(tile===drag.tile){
+    sec = tile.closest('[data-sec]')?.dataset.sec || sec;
+  } else if(secEl && secEl.classList.contains('drop-zone')){
+    secEl.classList.add('drop-sec');
+  } else if(secEl){
+    // 区切りの空いているところ → その区切りの最後へ
+    const tiles=[...secEl.querySelectorAll('.tile')].filter(t=>t!==drag.tile);
+    if(tiles.length){
+      const lt=tiles[tiles.length-1];
+      ref=lt.dataset.p; after=true;
+      showInd(lt.getBoundingClientRect(), true);
+    }
+  }
+  if(!sec){ drag.hint.style.display='none'; return; }
+  const toFav = sec==='fav';
+  if(toFav!==drag.fromFav){
+    const box = (secEl && secEl.dataset.sec===sec) ? secEl : document.querySelector(`#grid [data-sec="${sec}"]`);
+    if(box) box.classList.add('drop-sec');
+    drag.hint.textContent = toFav ? '★ お気に入りへ' : 'お気に入りから外す';
+    drag.hint.style.display='';
+  } else drag.hint.style.display='none';
+  drag.target = {ref, after, toFav};
+}
+
+function showInd(r, after){
+  const ind=document.getElementById('drop-ind');
+  const x = after ? r.right+3 : r.left-7;
+  ind.style.left = x+'px'; ind.style.top = (r.top+4)+'px';
+  ind.style.height = Math.max(20, r.height-8)+'px';
+  ind.classList.add('on');
+}
+
+// 上下の端に近づけると一覧がスクロールする
+function autoScroll(){
+  if(!drag || !drag.started) return;
+  const g=document.getElementById('grid'), r=g.getBoundingClientRect(), edge=40;
+  if(drag.y!=null){
+    let v=0;
+    if(drag.y < r.top+edge)         v = -Math.ceil((r.top+edge-drag.y)/4);
+    else if(drag.y > r.bottom-edge) v =  Math.ceil((drag.y-(r.bottom-edge))/4);
+    if(v){ g.scrollTop += v; updateDropTarget(); }
+  }
+  requestAnimationFrame(autoScroll);
+}
+
+function dragEnd(){
+  document.removeEventListener('pointermove', dragMove);
+  document.removeEventListener('pointerup', dragUp);
+  document.removeEventListener('pointercancel', dragCancel);
+  if(drag && drag.started){
+    drag.ghost?.remove();
+    drag.tile.classList.remove('drag-src');
+    document.body.classList.remove('dragging');
+    document.getElementById('drop-ind').classList.remove('on');
+    document.querySelectorAll('.drop-sec').forEach(el=>el.classList.remove('drop-sec'));
+  }
+  const d=drag; drag=null; return d;
+}
+
+function dragUp(){
+  const d = dragEnd();
+  if(!d || !d.started) return;
+  suppressClick = true;                       // 落としたときのクリックで開かないように
+  setTimeout(()=>{ suppressClick=false; }, 0);
+  const t = d.target;
+  if(!t) return;
+  moveCard(d.path, t.ref, t.after, t.toFav!==d.fromFav ? t.toFav : null);
+}
+
+function dragCancel(){ dragEnd(); }
+document.addEventListener('keydown', e=>{
+  if(e.key==='Escape' && drag){
+    const d=dragEnd();
+    if(d && d.started){ suppressClick=true; setTimeout(()=>{ suppressClick=false; }, 600); }
+  }
+});
+document.getElementById('grid').addEventListener('scroll', ()=>{ if(drag && drag.started) updateDropTarget(); });
+
 // ═══════════════════════════════════════════════════════════
 //  Item actions
 // ═══════════════════════════════════════════════════════════
@@ -658,8 +972,10 @@ function showCtx(e, path){
   e.preventDefault(); e.stopPropagation();
   ctxPath=path;
   const c=document.getElementById('ctx');
-  c.style.left=e.clientX+'px'; c.style.top=e.clientY+'px';
   c.classList.add('on');
+  const w=c.offsetWidth, h=c.offsetHeight;   // 画面の外にはみ出さないように
+  c.style.left=Math.max(4, Math.min(e.clientX, innerWidth-w-4))+'px';
+  c.style.top =Math.max(4, Math.min(e.clientY, innerHeight-h-4))+'px';
 }
 document.addEventListener('click',()=>document.getElementById('ctx').classList.remove('on'));
 
@@ -694,14 +1010,48 @@ function closeAdd(){
   hide('add-dlg');
   document.getElementById('add-label').value='';
   document.getElementById('add-path').value='';
+  document.getElementById('add-kind').value='';
 }
 async function confirmAdd(){
   const label=document.getElementById('add-label').value.trim();
   const path=document.getElementById('add-path').value.trim();
+  const kind=document.getElementById('add-kind').value || null;
   if(!path) return;
   const isWeb=path.startsWith('http');
-  await api().add_custom_item(label, path, isWeb);
+  await api().add_custom_item(label, path, isWeb, kind);
   closeAdd(); await loadItems();
+}
+
+// ── 種類を変える ──
+let kindPath = null;
+function cKind(){
+  const it = items.find(i=>i.path===ctxPath);
+  if(!it) return;
+  kindPath = it.path;
+  document.getElementById('kind-name').textContent = it.label;
+  const now = kindOf(it);
+  document.getElementById('kind-btns').innerHTML = ['app','web','dir','file'].map(k=>
+    `<button class="${k===now?'btn-p':'btn-c'}" onclick="setKind('${k}')">${KIND_NAME[k]}${k===now?' ✓':''}</button>`
+  ).join('');
+  const auto = KIND_NAME[it.kind_auto || now];
+  const ab = document.getElementById('kind-auto');
+  ab.textContent = `自動に戻す（${auto}）`;
+  ab.style.display = it.kind_custom ? '' : 'none';
+  show('kind-dlg');
+}
+function closeKind(){ hide('kind-dlg'); kindPath=null; }
+async function setKind(k){
+  const path = kindPath;
+  const it = items.find(i=>i.path===path);
+  if(!it) { closeKind(); return; }
+  try{
+    const r = JSON.parse(await api().set_kind(path, k || null));
+    if(!r.ok){ toast('⚠ ' + (r.error||'保存できませんでした')); return; }
+    it.kind_custom = !!r.custom;
+    it.kind = r.custom ? r.kind : (it.kind_auto || it.kind);
+    closeKind(); rerender();
+    toast(`✓ 「${it.label}」を ${KIND_NAME[kindOf(it)]} にしました`);
+  }catch(e){ toast('⚠ 保存できませんでした'); }
 }
 
 async function browseFile(){
