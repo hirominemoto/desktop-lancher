@@ -1,0 +1,12 @@
+{
+  "name": "desktop-launcher-ui-tests",
+  "private": true,
+  "type": "module",
+  "description": "ui/index.html を jsdom で動かすテスト（本物の LauncherAPI を一時フォルダで使う）",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 ui.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "24.1.3"
+  }
+}

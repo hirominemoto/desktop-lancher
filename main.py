@@ -1,9 +1,23 @@
 # -*- coding: utf-8 -*-
-"""デスクトップランチャー v3.5 — カードの並べ替え（ドラッグ・右クリック）・種類の切り替え（Webアプリ↔Webページ）"""
+"""デスクトップランチャー v4.0 — 見直し版
+
+ランチャー（デスクトップ＋追加したアイテム）・作業タイマー・日報を 1 画面で。
+
+大事な決まり（v4.0 で固まる不具合を直したときの約束）:
+  * LauncherAPI（画面から呼ぶ関数の入れ物）には、公開の「値」を置かない。
+    pywebview は起動時に js_api の公開属性をすべてたどるので、ウィンドウなどを
+    公開で持たせると、ウィンドウの中身（WinForms の部品）まで別スレッドから
+    深さ 1000 近くたどってしまい、画面が「応答なし」になる。状態はすべて _ 付き。
+  * 画面の初期化は、画面側（JS）が pywebviewready を受けて自分で始める。
+    Python から evaluate_js で起こさない。
+  * 画面のスレッドで重い処理・待ち合わせをしない。外部コマンドには必ず timeout。
+"""
 
 import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket, time
 from pathlib import Path
-import webview
+from urllib.parse import urlparse
+
+_T0 = time.perf_counter()          # 起動からの経過時間（ログ用）
 
 # ── パス定数 ──────────────────────────────────────────────────────────────────
 # アプリの場所は毎回 main.py のあるフォルダから決める（フォルダを移しても動く）
@@ -13,6 +27,8 @@ DATA_DIR       = APP_DIR / "data"
 LOGS_DIR       = DATA_DIR / "logs"
 NIPPO_DIR      = APP_DIR / "日報"
 SETTINGS       = DATA_DIR / "settings.json"
+APP_LOG        = DATA_DIR / "launcher.log"
+PID_FILE       = DATA_DIR / "instance.pid"
 UI_HTML        = APP_DIR / "ui" / "index.html"
 ICO_PATH       = APP_DIR / "launcher.ico"
 CLAUDE         = Path(r"C:\Users\hirom\.local\bin\claude.exe")
@@ -27,10 +43,47 @@ LNK_NAME       = "デスクトップランチャー.lnk"
 
 SINGLETON_PORT = 54_321
 DEFAULT_HOTKEY = "<ctrl>+<shift>+<space>"
+NIPPO_TIMEOUT  = 120               # claude -p の待ち時間（秒）
+_NO_WINDOW     = 0x08000000        # CREATE_NO_WINDOW（黒い窓を出さない）
 
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-LOGS_DIR.mkdir(parents=True, exist_ok=True)
-NIPPO_DIR.mkdir(parents=True, exist_ok=True)
+
+def _ensure_dirs():
+    for d in (DATA_DIR, LOGS_DIR, NIPPO_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+
+
+# ── 動作ログ ─────────────────────────────────────────────────────────────────
+_log_lock = threading.Lock()
+
+def _log(msg: str):
+    """data\\launcher.log に記録する（調査用。失敗しても無視）。"""
+    try:
+        with _log_lock:
+            if APP_LOG.exists() and APP_LOG.stat().st_size > 300_000:
+                APP_LOG.write_text("", encoding="utf-8")
+            now = datetime.datetime.now()
+            with open(APP_LOG, "a", encoding="utf-8") as fp:
+                fp.write(f"{now:%Y-%m-%d %H:%M:%S}.{now.microsecond // 1000:03d} "
+                         f"[pid {os.getpid()}] {msg}\n")
+    except Exception:
+        pass
+
+def _stage(name: str):
+    """起動の段階を、起動からの秒数つきで記録する。"""
+    _log(f"stage {name} (+{time.perf_counter() - _T0:.2f}s)")
+
+def _dump_threads(reason: str):
+    """固まったときの調査用に、全スレッドのいまの場所をログに書く。"""
+    try:
+        import faulthandler
+        with _log_lock, open(APP_LOG, "a", encoding="utf-8") as fp:
+            fp.write(f"--- thread dump: {reason} ---\n")
+            fp.flush()
+            faulthandler.dump_traceback(file=fp, all_threads=True)
+            fp.write("--- end of dump ---\n")
+    except Exception:
+        pass
+
 
 # ── 隠しファイルフィルタ ──────────────────────────────────────────────────────
 _ATTR_HIDDEN = 0x2
@@ -48,78 +101,165 @@ def _should_skip(p: Path) -> bool:
         pass
     return False
 
-# ── パスのクリーニング ──────────────────────────────────────────────────────────
+
+# ── パス・URL ────────────────────────────────────────────────────────────────
+def _is_url(path) -> bool:
+    return isinstance(path, str) and (path.startswith("http://") or path.startswith("https://"))
+
 def _clean_path(path: str) -> str:
-    """引用符・空白・環境変数を処理してパスを正規化する"""
-    p = path.strip()
-    for q_open, q_close in [('"', '"'), ("'", "'"),
-                             ('“', '”'), ('„', '”'),
-                             ('＂', '＂')]:
+    """「パスのコピー」で付く引用符（ASCII/全角/カーリー）と空白を外し、%VAR% を展開する。"""
+    p = (path or "").strip()
+    for q_open, q_close in [('"', '"'), ("'", "'"), ('“', '”'), ('„', '”'), ('＂', '＂')]:
         if len(p) >= 2 and p.startswith(q_open) and p.endswith(q_close):
             p = p[len(q_open):-len(q_close)].strip()
             break
     return os.path.expandvars(p)
 
-def _migrate_settings_paths(d: dict) -> bool:
-    """settings に保存された引用符つきパスを修正する。変更があれば True を返す。"""
-    changed = False
-    path_map: dict = {}
-    new_items = []
-    for item in d.get("custom_items", []):
-        item = dict(item)
-        old = item.get("path", "")
-        new = _clean_path(old)
-        if new != old:
-            path_map[old] = new
-            changed = True
-        item["path"] = new
-        is_web = new.startswith("http://") or new.startswith("https://")
-        new_ext = "" if is_web else Path(new).suffix.lower()
-        if item.get("ext", "") != new_ext:
-            item["ext"] = new_ext
-            changed = True
-        new_items.append(item)
-    d["custom_items"] = new_items
-    new_pinned = []
-    for p in d.get("pinned", []):
-        np = path_map.get(p, p)
-        if np != p:
-            changed = True
-        new_pinned.append(np)
-    d["pinned"] = new_pinned
-    if isinstance(d.get("kinds"), dict):
-        new_kinds = {}
-        for p, k in d["kinds"].items():
-            np = path_map.get(p, p)
-            if np != p:
-                changed = True
-            new_kinds[np] = k
-        d["kinds"] = new_kinds
-    if "order" in d:
-        new_order = []
-        for p in d.get("order") or []:
-            np = path_map.get(p, p)
-            if np != p:
-                changed = True
-            new_order.append(np)
-        d["order"] = new_order
-    return changed
+def _same_path(a: str, b: str) -> bool:
+    if _is_url(a) or _is_url(b):
+        return a == b
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
 
-# ── カードの並び順 ────────────────────────────────────────────────────────────
-#  settings["order"] にパスの並びを保存する。並びにないもの（新しく増えたもの）は
-#  元の順番のまま最後に付く。並びにあっても今は無いもの（デスクトップから消えた
-#  もの・非表示にしたもの）は、表示のときに飛ばすだけ。
-def _clean_order(order) -> list:
-    """文字列だけ・重複なしの並びにする。"""
+def _default_label(path: str) -> str:
+    if _is_url(path):
+        u = urlparse(path)
+        return u.netloc or path
+    p = Path(path)
+    return (p.stem if p.suffix else p.name) or path
+
+def _is_local_path(path: str) -> bool:
+    """ドライブ文字つきのパス（ネットワークの \\\\server は stat しない＝待たされない）。"""
+    return len(path) >= 3 and path[1:3] == ":\\"
+
+
+# ── 設定 ──────────────────────────────────────────────────────────────────────
+#  settings.json の中身（ここが唯一の置き場所）
+#    custom_items   : 追加したアイテム [{label, path}, ...]（古い版の項目が残っていても無視）
+#    hidden_desktop : 「ランチャーから外す」したデスクトップのアイテムのパス（ファイルは残る）
+#    pinned         : お気に入りのパス
+#    order          : カードの並び（パス）。無いものは最後、今は無いものは飛ばす
+#    kinds          : 持ち主が決めた種類 {パス: app/web/dir/file}
+#    labels         : デスクトップのアイテムの表示名の変更 {パス: 名前}
+#    recent_tasks / hotkey / startup
+KINDS     = ("app", "web", "dir", "file")
+_APP_EXTS = {".exe", ".lnk", ".bat", ".cmd"}
+
+def _default_settings() -> dict:
+    return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": [],
+            "order": [], "kinds": {}, "labels": {}}
+
+def _str_list(v) -> list:
     out, seen = [], set()
-    if not isinstance(order, list):
+    if not isinstance(v, list):
         return out
-    for p in order:
+    for p in v:
         if isinstance(p, str) and p and p not in seen:
             seen.add(p)
             out.append(p)
     return out
 
+_clean_order = _str_list
+
+def _clean_kinds(kinds) -> dict:
+    if not isinstance(kinds, dict):
+        return {}
+    return {p: k for p, k in kinds.items() if isinstance(p, str) and p and k in KINDS}
+
+def _clean_labels(labels) -> dict:
+    if not isinstance(labels, dict):
+        return {}
+    return {p: l.strip() for p, l in labels.items()
+            if isinstance(p, str) and p and isinstance(l, str) and l.strip()}
+
+def _migrate_settings_paths(d: dict) -> bool:
+    """保存済みの引用符つきパスを直し、pinned/kinds/order/labels も同じに付け替える。
+    変更があれば True。"""
+    changed = False
+    path_map: dict = {}
+    new_items = []
+    for item in d.get("custom_items", []) or []:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            changed = True
+            continue
+        item = dict(item)
+        old = item["path"]
+        new = _clean_path(old)
+        if new != old:
+            path_map[old] = new
+            changed = True
+        item["path"] = new
+        new_items.append(item)
+    d["custom_items"] = new_items
+    for key in ("pinned", "order", "hidden_desktop"):
+        if isinstance(d.get(key), list):
+            lst = []
+            for p in d.get(key) or []:
+                np = path_map.get(p, p)
+                changed |= (np != p)
+                lst.append(np)
+            d[key] = lst
+    for key in ("kinds", "labels"):
+        if isinstance(d.get(key), dict):
+            nd = {}
+            for p, v in d[key].items():
+                np = path_map.get(p, p)
+                changed |= (np != p)
+                nd[np] = v
+            d[key] = nd
+    return changed
+
+def _normalize_settings(d: dict) -> dict:
+    out = _default_settings()
+    out.update({k: v for k, v in d.items()})
+    out["custom_items"] = [
+        i for i in out.get("custom_items") or []
+        if isinstance(i, dict) and isinstance(i.get("path"), str) and i["path"]
+        and (_is_url(i["path"]) or not _should_skip(Path(i["path"])))]
+    for i in out["custom_items"]:
+        if not isinstance(i.get("label"), str) or not i["label"].strip():
+            i["label"] = _default_label(i["path"])
+    out["pinned"]         = _str_list(out.get("pinned"))
+    out["hidden_desktop"] = _str_list(out.get("hidden_desktop"))
+    out["order"]          = _str_list(out.get("order"))
+    out["recent_tasks"]   = _str_list(out.get("recent_tasks"))[:20]
+    out["kinds"]          = _clean_kinds(out.get("kinds"))
+    out["labels"]         = _clean_labels(out.get("labels"))
+    if not isinstance(out.get("hotkey"), str) or not out["hotkey"].strip():
+        out.pop("hotkey", None)
+    out["startup"] = bool(out.get("startup", False))
+    return out
+
+def _load_settings() -> dict:
+    if not SETTINGS.exists():
+        return _default_settings()
+    try:
+        d = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            raise ValueError("settings.json is not an object")
+    except Exception as e:
+        # 壊れたファイルを上書きしない：横に控えを残してから空の設定で始める
+        bak = SETTINGS.with_name(f"settings.broken-{datetime.datetime.now():%Y%m%d-%H%M%S}.json")
+        try:
+            shutil.copy2(SETTINGS, bak)
+        except Exception:
+            pass
+        _log(f"settings.json could not be read ({e}); copy kept as {bak.name}")
+        return _default_settings()
+    changed = _migrate_settings_paths(d)
+    d = _normalize_settings(d)
+    if changed:
+        _save_settings(d)
+    return d
+
+def _save_settings(d: dict):
+    """途中で止まっても壊れないよう、一時ファイルに書いてから置き換える。"""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS.with_name(SETTINGS.name + ".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, SETTINGS)
+
+
+# ── カードの並び順・種類 ────────────────────────────────────────────────────────
 def _apply_order(items: list, order: list) -> list:
     """items を order の順に並べる。order に無いものは元の順で最後へ。"""
     pos = {p: i for i, p in enumerate(_clean_order(order))}
@@ -127,17 +267,14 @@ def _apply_order(items: list, order: list) -> list:
     return [it for _, it in sorted(enumerate(items),
                                    key=lambda t: (pos.get(t[1].get("path"), n), t[0]))]
 
-# ── カードの種類（アプリ / Webページ / フォルダ / ファイル） ─────────────────────
-#  ふだんは自動で決める。持ち主が決めたものだけ settings["kinds"] = {パス: 種類} に
-#  保存する（Webアプリを「アプリ」にしたいときなど）。
-KINDS     = ("app", "web", "dir", "file")
-_APP_EXTS = {".exe", ".lnk", ".bat", ".cmd"}
-
-def _is_url(path: str) -> bool:
-    return isinstance(path, str) and (path.startswith("http://") or path.startswith("https://"))
+def _merge_order(new_paths, old_order) -> list:
+    """画面から届いた並びを優先し、届かなかった古い並びの分は後ろに残す。"""
+    new = _clean_order(new_paths)
+    s = set(new)
+    return new + [p for p in _clean_order(old_order) if p not in s]
 
 def _auto_kind(item: dict) -> str:
-    """これまでの絞り込みと同じ決め方（フォルダ → URL → アプリの拡張子 → ファイル）。"""
+    """フォルダ → URL → アプリの拡張子 → ファイル。"""
     if item.get("is_dir"):
         return "dir"
     if _is_url(item.get("path", "")):
@@ -146,67 +283,310 @@ def _auto_kind(item: dict) -> str:
         return "app"
     return "file"
 
-def _clean_kinds(kinds) -> dict:
-    if not isinstance(kinds, dict):
-        return {}
-    return {p: k for p, k in kinds.items() if isinstance(p, str) and p and k in KINDS}
 
-def _merge_order(new_paths, old_order) -> list:
-    """画面から届いた並びを優先し、届かなかった古い並びの分は後ろに残す。"""
-    new = _clean_order(new_paths)
-    s = set(new)
-    return new + [p for p in _clean_order(old_order) if p not in s]
-
-# ── ICO 生成 ─────────────────────────────────────────────────────────────────
-def _ensure_ico():
-    if ICO_PATH.exists():
-        return
+# ── デスクトップアイテム ──────────────────────────────────────────────────────
+def _folder_has_custom_icon(folder: Path) -> bool:
+    ini = folder / "desktop.ini"
     try:
-        from PIL import Image, ImageDraw
-        sizes  = [16, 32, 48, 64, 128, 256]
-        frames = []
-        for sz in sizes:
-            img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-            d   = ImageDraw.Draw(img)
-            m   = max(1, sz // 10)
-            d.ellipse([m, m, sz - m - 1, sz - m - 1], fill=(124, 95, 200, 255))
-            r  = sz // 5
-            cx = cy = sz // 2
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 220))
-            frames.append(img)
-        frames[0].save(str(ICO_PATH), format="ICO",
-                       append_images=frames[1:],
-                       sizes=[(s, s) for s in sizes])
-    except Exception as e:
-        print(f"[ico] {e}", file=sys.stderr)
-
-# ── 動作ログ ─────────────────────────────────────────────────────────────────
-APP_LOG = DATA_DIR / "launcher.log"
-
-def _log(msg: str):
-    """起動・終了などを data\\launcher.log に記録する（調査用。失敗しても無視）。"""
-    try:
-        if APP_LOG.exists() and APP_LOG.stat().st_size > 200_000:
-            APP_LOG.write_text("", encoding="utf-8")
-        with open(APP_LOG, "a", encoding="utf-8") as fp:
-            fp.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} "
-                     f"[pid {os.getpid()}] {msg}\n")
+        if not ini.exists():
+            return False
+        t = ini.read_bytes().decode("utf-8", errors="ignore")
+        if "\x00" in t:
+            t = ini.read_bytes().decode("utf-16", errors="ignore")
+        return "IconResource" in t or "IconFile" in t
     except Exception:
-        pass
+        return False
+
+def get_desktop_items() -> list:
+    items, seen = [], set()
+    for dp, badge in DESKTOP_PATHS:
+        try:
+            entries = list(Path(dp).iterdir())
+        except Exception:
+            continue
+        for p in sorted(entries, key=lambda x: (x.is_file(), x.name.lower())):
+            if _should_skip(p):
+                continue
+            key = p.name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            is_dir = p.is_dir()
+            items.append({
+                "label": p.stem if (p.suffix and not is_dir) else p.name,
+                "path": str(p),
+                "badge": badge,
+                "source": "desktop",
+                "is_dir": is_dir,
+                "ext": "" if is_dir else p.suffix.lower(),
+                "custom_icon": is_dir and _folder_has_custom_icon(p),
+            })
+    return items
+
+def _custom_item_view(item: dict) -> dict:
+    """追加したアイテムの表示用データ。フォルダかどうかは毎回その場で調べる。"""
+    path = item["path"]
+    if _is_url(path):
+        is_dir, ext = False, ""
+    else:
+        is_dir = bool(item.get("is_dir"))
+        if _is_local_path(path):
+            try:
+                is_dir = os.path.isdir(path)
+            except Exception:
+                pass
+        ext = "" if is_dir else Path(path).suffix.lower()
+    return {"label": item.get("label") or _default_label(path), "path": path,
+            "badge": "", "source": "custom", "is_dir": is_dir, "ext": ext,
+            "custom_icon": is_dir and _is_local_path(path) and _folder_has_custom_icon(Path(path))}
+
+
+# ── アイコン抽出 (ctypes → base64 PNG) ───────────────────────────────────────
+class _SHFI(ctypes.Structure):
+    _fields_ = [("hIcon", ctypes.c_void_p), ("iIcon", ctypes.c_int),
+                ("dwAttributes", ctypes.c_uint32),
+                ("szDisplayName", ctypes.c_wchar * 260),
+                ("szTypeName", ctypes.c_wchar * 80)]
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int32),
+                ("biHeight", ctypes.c_int32), ("biPlanes", ctypes.c_uint16),
+                ("biBitCount", ctypes.c_uint16), ("biCompression", ctypes.c_uint32),
+                ("biSizeImage", ctypes.c_uint32), ("biXPelsPerMeter", ctypes.c_int32),
+                ("biYPelsPerMeter", ctypes.c_int32), ("biClrUsed", ctypes.c_uint32),
+                ("biClrImportant", ctypes.c_uint32)]
+
+def _shell_icon_b64(path: str, sz: int = 48):
+    """Windows のアイコン（持ち主が色を変えたフォルダも）を PNG にする。読むだけ。"""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    ole32 = ctypes.windll.ole32
+    co = ole32.CoInitializeEx(None, 0x2)          # SHGetFileInfo の前提（STA）
+    shfi = _SHFI()
+    try:
+        res = ctypes.windll.shell32.SHGetFileInfoW(
+            path, 0, ctypes.byref(shfi), ctypes.sizeof(shfi), 0x100)
+        if not res or not shfi.hIcon:
+            return None
+        hdc = hdc_mem = hbm = None
+        try:
+            hdc     = ctypes.windll.user32.GetDC(None)
+            hdc_mem = ctypes.windll.gdi32.CreateCompatibleDC(hdc)
+            bih = _BITMAPINFOHEADER(biSize=40, biWidth=sz, biHeight=-sz, biPlanes=1, biBitCount=32)
+            bits = ctypes.c_void_p()
+            hbm = ctypes.windll.gdi32.CreateDIBSection(hdc, ctypes.byref(bih), 0,
+                                                       ctypes.byref(bits), None, 0)
+            ctypes.windll.gdi32.SelectObject(hdc_mem, hbm)
+            ctypes.windll.user32.DrawIconEx(hdc_mem, 0, 0, ctypes.c_void_p(shfi.hIcon),
+                                            sz, sz, 0, None, 0x0003)
+            raw = bytearray(sz * sz * 4)
+            ctypes.windll.gdi32.GetBitmapBits(hbm, len(raw),
+                                              (ctypes.c_byte * len(raw)).from_buffer(raw))
+            raw[0::4], raw[2::4] = raw[2::4], raw[0::4]      # BGRA → RGBA
+            img = Image.frombytes("RGBA", (sz, sz), bytes(raw))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return base64.b64encode(buf.getvalue()).decode()
+        except Exception:
+            return None
+        finally:
+            ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(shfi.hIcon))
+            if hbm:     ctypes.windll.gdi32.DeleteObject(hbm)
+            if hdc_mem: ctypes.windll.gdi32.DeleteDC(hdc_mem)
+            if hdc:     ctypes.windll.user32.ReleaseDC(None, hdc)
+    finally:
+        if co in (0, 1):
+            ole32.CoUninitialize()
+
+def _dominant_hex(b64_png: str):
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(base64.b64decode(b64_png))).convert("RGBA").resize((16, 16))
+        counts: dict = {}
+        for r, g, b, a in img.getdata():
+            if a < 60: continue
+            if max(r, g, b) > 240 and min(r, g, b) > 215: continue
+            if max(r, g, b) < 30: continue
+            k = (r // 32 * 32, g // 32 * 32, b // 32 * 32)
+            counts[k] = counts.get(k, 0) + 1
+        if not counts:
+            return None
+        best = max(counts, key=lambda k: counts[k])
+        return "#{:02X}{:02X}{:02X}".format(*best)
+    except Exception:
+        return None
+
+
+# ── 作業記録 CSV（data\logs\YYYY-MM-DD.csv, UTF-8 BOM） ────────────────────────
+CSV_FIELDS = ["開始", "終了", "分", "タスク", "メモ"]
+_rec_lock = threading.RLock()
+
+def today_csv(day: datetime.date | None = None) -> Path:
+    return LOGS_DIR / f"{day or datetime.date.today()}.csv"
+
+def read_records(day=None) -> list:
+    f = today_csv(day)
+    if not f.exists():
+        return []
+    with _rec_lock, open(f, encoding="utf-8-sig", newline="") as fp:
+        return [{k: (r.get(k) or "") for k in CSV_FIELDS} for r in csv.DictReader(fp)]
+
+def _write_all(rows: list, day=None):
+    with _rec_lock:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        f = today_csv(day)
+        tmp = f.with_name(f.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8-sig", newline="") as fp:
+            w = csv.DictWriter(fp, fieldnames=CSV_FIELDS)
+            w.writeheader()
+            w.writerows(rows)
+        os.replace(tmp, f)
+
+def append_start_record(task: str, start: datetime.datetime | None = None):
+    """開始したその時に 1 行書く（終了・分は空）。落ちても記録が残る。"""
+    start = start or datetime.datetime.now()
+    with _rec_lock:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        f = today_csv(start.date())
+        write_hdr = not f.exists()
+        with open(f, "a", encoding="utf-8-sig", newline="") as fp:
+            w = csv.DictWriter(fp, fieldnames=CSV_FIELDS)
+            if write_hdr:
+                w.writeheader()
+            w.writerow({"開始": start.strftime("%H:%M:%S"), "終了": "", "分": "",
+                        "タスク": task, "メモ": ""})
+
+def _minutes(start: datetime.datetime, end: datetime.datetime) -> str:
+    return str(max(0, int((end - start).total_seconds() // 60)))
+
+def finish_record(task: str, start: datetime.datetime, end: datetime.datetime, memo: str = ""):
+    """開始時刻が同じ未完了の行を仕上げる（タスク名を途中で直しても見つかる）。"""
+    day = start.date()
+    with _rec_lock:
+        rows = read_records(day)
+        st = start.strftime("%H:%M:%S")
+        cands = [r for r in rows if r["終了"] == "" and r["開始"] == st]
+        cands = [r for r in cands if r["タスク"] == task] or cands
+        if not cands:
+            cands = [r for r in rows if r["終了"] == "" and r["タスク"] == task]
+        if cands:
+            r = cands[-1]
+            r["終了"] = end.strftime("%H:%M:%S")
+            r["分"] = _minutes(start, end)
+            if memo:
+                r["メモ"] = memo
+            _write_all(rows, day)
+            return
+        rows.append({"開始": st, "終了": end.strftime("%H:%M:%S"), "分": _minutes(start, end),
+                     "タスク": task, "メモ": memo})
+        _write_all(rows, day)
+
+def find_unfinished(skip_start: str | None = None):
+    for i, r in enumerate(read_records()):
+        if r["終了"] == "" and r["開始"] != skip_start:
+            return i, r
+    return None, None
+
+def close_unfinished(idx: int, end: datetime.datetime | None = None):
+    with _rec_lock:
+        rows = read_records()
+        end = end or datetime.datetime.now()
+        r = rows[idx]
+        r["終了"] = end.strftime("%H:%M:%S")
+        try:
+            start = datetime.datetime.combine(datetime.date.today(),
+                                              datetime.time.fromisoformat(r["開始"]))
+            r["分"] = _minutes(start, end)
+        except Exception:
+            r["分"] = "0"
+        _write_all(rows)
+
+def daily_total_minutes() -> int:
+    total = 0
+    for r in read_records():
+        try:
+            total += int(r.get("分") or 0)
+        except ValueError:
+            pass
+    return total
+
+def task_totals(records: list) -> list:
+    """タスク別の合計分（多い順）。[(タスク, 分), ...]"""
+    totals: dict = {}
+    for r in records:
+        try:
+            m = int(r.get("分") or 0)
+        except ValueError:
+            m = 0
+        t = r.get("タスク", "") or "（名前なし）"
+        totals[t] = totals.get(t, 0) + m
+    return sorted(totals.items(), key=lambda x: -x[1])
+
+
+# ── 日報 ──────────────────────────────────────────────────────────────────────
+def nippo_path(day: datetime.date | None = None) -> Path:
+    return NIPPO_DIR / f"{day or datetime.date.today()}_日報.md"
+
+def _build_nippo_text(records: list, today: str | None = None) -> str:
+    today = today or str(datetime.date.today())
+    lines = [f"# {today} 日報", "", "## タスク別合計"]
+    tt = task_totals(records)
+    if not tt:
+        lines.append("- （記録なし）")
+    for t, m in tt:
+        lines.append(f"- {t}: {m}分")
+    lines += ["", "## タイムライン"]
+    for r in records:
+        end = r.get("終了") or "（進行中）"
+        memo = r.get("メモ", "")
+        lines.append(f"- {r.get('開始', '')}〜{end}（{r.get('分') or 0}分）: {r.get('タスク', '')}"
+                     + (f"　{memo}" if memo else ""))
+    return "\n".join(lines)
+
+def _run_claude(prompt: str):
+    """claude -p を呼ぶ。(本文, エラー) を返す。黒い窓は出さない・必ず時間切れあり。"""
+    if not CLAUDE.exists():
+        return None, f"claude.exe が見つかりません: {CLAUDE}"
+    try:
+        r = subprocess.run([str(CLAUDE), "-p", prompt], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=NIPPO_TIMEOUT,
+                           stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return None, f"タイムアウト（{NIPPO_TIMEOUT}秒）"
+    except Exception as e:
+        return None, str(e)
+    if r.returncode == 0 and (r.stdout or "").strip():
+        return r.stdout.strip(), None
+    return None, ((r.stderr or "").strip()[:200] or f"終了コード {r.returncode}")
+
+def make_nippo_file(records: list, out: Path, day: str | None = None) -> dict:
+    """日報を作って保存する。claude が失敗したら記録の要約だけを保存する。"""
+    day = day or str(datetime.date.today())
+    summary = _build_nippo_text(records, day)
+    prompt = (f"以下は{day}の作業記録です。\n\n{summary}\n\n"
+              "この記録を元に、簡潔な日本語の日報を書いてください。"
+              "今日の作業内容・成果・課題をまとめてください。")
+    text, err = _run_claude(prompt)
+    if text:
+        content = f"# {day} 日報\n\n{text}\n\n---\n\n{summary}\n"
+    else:
+        content = f"{summary}\n\n---\n*(Claude AI による生成失敗: {err})*\n"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(content, encoding="utf-8")
+    return {"text": content, "file": str(out), "fallback": not text, "error": err}
+
 
 # ── シングルインスタンス ─────────────────────────────────────────────────────
-#  1) 名前付きミューテックスで「もう動いているか」を判定（プロセスが消えれば
-#     Windows が自動で解放するので、古い状態が残らない）
+#  1) 名前付きミューテックスで「もう動いているか」を判定
 #  2) TCP ポートで「前に出して」を伝え、返事 ok が来るかで応答の有無を確かめる
 MUTEX_NAME = "Local\\DesktopLauncher-hirominemoto"
-PID_FILE   = DATA_DIR / "instance.pid"
 _ERROR_ALREADY_EXISTS = 183
 
 def _send_show(port: int = SINGLETON_PORT, timeout: float = 5.0) -> bool:
-    """動作中のランチャーに「表示して」を送る。ok の返事が来たら True。"""
     try:
-        # 起動したばかりのこちら側が前面に出す権利を持つので、相手に譲る
-        ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)   # 前面に出す権利を相手に譲る
     except Exception:
         pass
     try:
@@ -218,26 +598,19 @@ def _send_show(port: int = SINGLETON_PORT, timeout: float = 5.0) -> bool:
         return False
 
 class SingleInstance:
-    """多重起動防止。acquire() は 'primary' / 'notified' / 'stale' を返す。
-
-    primary  : 自分が最初のインスタンス（ポートで待ち受け開始済み）
-    notified : 既に動いているランチャーが応答し、ウィンドウを前に出した
-    stale    : 動いているはずのランチャーが応答しない（固まっている・古い版など）
-    """
+    """多重起動防止。acquire() は 'primary' / 'notified' / 'stale' を返す。"""
 
     def __init__(self, port: int = SINGLETON_PORT, mutex_name: str = MUTEX_NAME,
-                 on_show=None, pid_file: Path | None = PID_FILE):
+                 on_show=None, pid_file: Path | None = None):
         self.port       = port
         self.mutex_name = mutex_name
         self.on_show    = on_show
-        self.pid_file   = pid_file
+        self.pid_file   = pid_file if pid_file is not None else PID_FILE
         self._mutex     = None
         self._srv: socket.socket | None = None
         self._closed    = False
 
-    # ミューテックス
     def _create_mutex(self) -> bool:
-        """作成できたら True、既に誰かが持っていたら False。"""
         self._release_mutex()
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateMutexW.restype  = ctypes.c_void_p
@@ -276,18 +649,16 @@ class SingleInstance:
         first = self._create_mutex()
         bound = False
         if first:
-            for _ in range(8):              # 終了直後の再起動などでポートが一瞬ふさがっている場合
+            for _ in range(8):              # 終了直後の再起動でポートが一瞬ふさがっている場合
                 if self._bind():
                     bound = True
                     break
                 time.sleep(0.25)
         if first and bound:
             self._closed = False
-            threading.Thread(target=self._listen, daemon=True,
-                             name="singleton-listener").start()
+            threading.Thread(target=self._listen, daemon=True, name="singleton-listener").start()
             self._write_pid()
             return "primary"
-        # 他のランチャーが動いている（ミューテックスあり or ポート使用中）
         self._release_mutex()
         return "notified" if _send_show(self.port) else "stale"
 
@@ -297,18 +668,19 @@ class SingleInstance:
             try:
                 conn, _ = srv.accept()
             except OSError:
-                break                       # close() された
+                break
             try:
                 with conn:
                     conn.settimeout(2)
                     msg = conn.recv(16)
                     if msg == b"show":
-                        # ウィンドウ側が固まっていたら ok を返さない（＝応答なし扱い）
                         done = threading.Event()
                         def _do():
                             try:
                                 if self.on_show:
                                     self.on_show()
+                            except Exception as e:
+                                _log(f"on_show failed: {e}")
                             finally:
                                 done.set()
                         threading.Thread(target=_do, daemon=True).start()
@@ -326,7 +698,6 @@ class SingleInstance:
                 pass
 
     def close(self):
-        """待ち受けソケット・ミューテックス・PIDファイルを片付ける（何度呼んでもよい）。"""
         self._closed = True
         if self._srv:
             try:
@@ -342,12 +713,10 @@ class SingleInstance:
             except Exception:
                 pass
 
-    # 応答しないインスタンスの特定
     def find_owner_pid(self) -> int | None:
-        """ポートを握っているプロセス、なければ PID ファイルのプロセス。"""
         try:
             out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True,
-                                 text=True, creationflags=_NO_WINDOW).stdout
+                                 text=True, timeout=10, creationflags=_NO_WINDOW).stdout
             for line in out.splitlines():
                 parts = line.split()
                 if (len(parts) >= 5 and parts[1] == f"127.0.0.1:{self.port}"
@@ -362,12 +731,10 @@ class SingleInstance:
                 pass
         return None
 
-_NO_WINDOW = 0x08000000   # CREATE_NO_WINDOW
-
 def _process_cmdline(pid: int) -> str:
     try:
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
              f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
             capture_output=True, text=True, encoding="utf-8", errors="ignore",
             timeout=15, creationflags=_NO_WINDOW)
@@ -375,40 +742,39 @@ def _process_cmdline(pid: int) -> str:
     except Exception:
         return ""
 
-def _is_launcher_process(pid: int | None) -> bool:
+def _is_launcher_process(pid) -> bool:
     """そのプロセスが本当にこのランチャー(main.py)か。違うものは絶対に止めない。"""
     if not pid or pid == os.getpid():
         return False
     return "main.py" in _process_cmdline(pid)
 
 def _kill_process(pid: int) -> bool:
-    r = subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"],
-                       capture_output=True, text=True, creationflags=_NO_WINDOW)
-    return r.returncode == 0
+    try:
+        r = subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                           capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW)
+        return r.returncode == 0
+    except Exception:
+        return False
 
 def _msgbox(text: str, flags: int) -> int:
-    # MB_SETFOREGROUND | MB_TOPMOST
     return ctypes.windll.user32.MessageBoxW(None, text, "デスクトップランチャー",
                                             flags | 0x10000 | 0x40000)
 
 def _handle_stale(inst: SingleInstance) -> bool:
-    """応答しないランチャーがいるとき。持ち主に説明し、了承があれば止めて取り直す。
-    True = 自分が primary になれた。"""
+    """応答しないランチャーがいるとき。持ち主の了承があれば止めて取り直す。"""
     pid = inst.find_owner_pid()
     _log(f"stale instance detected (pid={pid})")
     if not _is_launcher_process(pid):
         _msgbox("デスクトップランチャーは既に動いているようですが、応答がありません。\n\n"
                 "タスクバー右下のトレイアイコンから「終了」するか、\n"
-                "パソコンを再起動してから、もう一度開いてください。",
-                0x30)                                    # MB_OK | MB_ICONWARNING
+                "パソコンを再起動してから、もう一度開いてください。", 0x30)
         return False
-    ans = _msgbox("前に起動したデスクトップランチャー（古い版の可能性があります）が\n"
-                  f"応答しません（プロセス番号 {pid}）。\n\n"
-                  "［はい］ … 古いランチャーを止めて、新しく開き直します\n"
+    ans = _msgbox("前に起動したデスクトップランチャーが応答しません"
+                  f"（プロセス番号 {pid}）。\n\n"
+                  "［はい］ … 前のランチャーを止めて、新しく開き直します\n"
                   "［いいえ］… 何もしないで閉じます\n\n"
-                  "※ 設定やお気に入りは消えません。",
-                  0x04 | 0x30)                           # MB_YESNO | MB_ICONWARNING
-    if ans != 6:                                         # IDYES
+                  "※ 設定やお気に入りは消えません。", 0x04 | 0x30)
+    if ans != 6:
         return False
     _kill_process(pid)
     _log(f"killed stale instance pid={pid}")
@@ -417,12 +783,13 @@ def _handle_stale(inst: SingleInstance) -> bool:
         state = inst.acquire()
         if state == "primary":
             return True
-        if state == "notified":      # 別の正常なランチャーが前に出た
+        if state == "notified":
             return False
-    _msgbox("古いランチャーを止められませんでした。\nパソコンを再起動してから開いてください。", 0x10)
+    _msgbox("前のランチャーを止められませんでした。\nパソコンを再起動してから開いてください。", 0x10)
     return False
 
-# ── ショートカット作成 ─────────────────────────────────────────────────────────
+
+# ── ショートカット ─────────────────────────────────────────────────────────────
 def _ps_escape(s: str) -> str:
     return s.replace("'", "''")
 
@@ -439,9 +806,8 @@ def _create_lnk(lnk_path: Path, target: str, args: str = "",
         f"$s.Save()"
     )
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                           capture_output=True, text=True, timeout=30,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True, text=True, timeout=30, creationflags=_NO_WINDOW)
     except Exception:
         return False
     return r.returncode == 0
@@ -450,10 +816,8 @@ def _find_pyw() -> str:
     p = shutil.which("pyw")
     if p:
         return p
-    for base in [Path(sys.executable).parent]:
-        for f in base.glob("pyw.exe"):
-            return str(f)
-    return "pyw.exe"
+    cand = Path(sys.executable).with_name("pythonw.exe")
+    return str(cand) if cand.exists() else "pyw.exe"
 
 def _lnk_args(app_dir: Path = None) -> tuple:
     app_dir = Path(app_dir) if app_dir else APP_DIR
@@ -464,7 +828,6 @@ def _lnk_args(app_dir: Path = None) -> tuple:
     ico  = f"{ico_path},0" if ico_path.exists() else ""
     return pyw, args, work, ico
 
-# ── ショートカットの自動修復（フォルダを移したとき用） ───────────────────────
 def _read_lnks(paths: list) -> list:
     """ショートカットの中身を読む。[{path,target,args,work,icon,desc}, ...]"""
     paths = [str(p) for p in paths]
@@ -480,9 +843,8 @@ def _read_lnks(paths: list) -> list:
         "ConvertTo-Json -InputObject $r -Compress"
     )
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                           capture_output=True, timeout=30,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           capture_output=True, timeout=30, creationflags=_NO_WINDOW)
         out = r.stdout.decode("utf-8", errors="replace").strip()
         if r.returncode != 0 or not out:
             return []
@@ -497,7 +859,6 @@ def _norm(p: str) -> str:
     return os.path.normcase(os.path.normpath(p)) if p else ""
 
 def _is_launcher_lnk(info: dict) -> bool:
-    """このランチャー（どこかの main.py）を起動するショートカットか。"""
     name = Path(info.get("path", "")).name
     if name == LNK_NAME or (info.get("desc") or "") == "デスクトップランチャー":
         return True
@@ -505,7 +866,6 @@ def _is_launcher_lnk(info: dict) -> bool:
     return ("デスクトップランチャー" in args) and args.lower().endswith("main.py")
 
 def _lnk_needs_repair(info: dict, app_dir: Path = None) -> bool:
-    """今のフォルダ以外を指していれば True。"""
     app_dir = Path(app_dir) if app_dir else APP_DIR
     if _norm(info.get("args")) != _norm(str(app_dir / "main.py")):
         return True
@@ -517,20 +877,17 @@ def _lnk_needs_repair(info: dict, app_dir: Path = None) -> bool:
         if _norm(icon) != _norm(str(ico)):
             return True
     target = info.get("target") or ""
-    if not target or not Path(target).exists():
-        return True
-    return False
+    return not target or not Path(target).exists()
 
 def _launcher_lnk_candidates(start_menu_dir: Path = None, startup_dir: Path = None,
                              taskbar_dir: Path = None) -> list:
-    """今あるランチャー用ショートカットの候補（新しくは作らない）。"""
     sm = Path(start_menu_dir or START_MENU_DIR)
     su = Path(startup_dir or STARTUP_DIR)
     tb = Path(taskbar_dir or TASKBAR_DIR)
     out = [p for p in (sm / LNK_NAME, su / LNK_NAME) if p.exists()]
     try:
         if tb.is_dir():
-            out += sorted(tb.glob("*.lnk"))     # 中身を読んでランチャーのものだけ直す
+            out += sorted(tb.glob("*.lnk"))
     except Exception:
         pass
     return out
@@ -538,15 +895,13 @@ def _launcher_lnk_candidates(start_menu_dir: Path = None, startup_dir: Path = No
 def _repair_shortcuts(app_dir: Path = None, start_menu_dir: Path = None,
                       startup_dir: Path = None, taskbar_dir: Path = None,
                       reader=None, writer=None) -> list:
-    """スタートメニュー・スタートアップ・タスクバーのピン留めが、別の場所の
-    main.py を指していたら今のフォルダに直す。直したファイルの一覧を返す。
-    無いショートカットは作らない（スタートアップを勝手に増やさない）。"""
+    """スタートメニュー・スタートアップ・タスクバーのピン留めが別の場所の main.py を
+    指していたら今のフォルダに直す。無いショートカットは作らない。"""
     app_dir = Path(app_dir) if app_dir else APP_DIR
     reader = reader or _read_lnks
     writer = writer or _create_lnk
-    paths = _launcher_lnk_candidates(start_menu_dir, startup_dir, taskbar_dir)
     fixed = []
-    for info in reader(paths):
+    for info in reader(_launcher_lnk_candidates(start_menu_dir, startup_dir, taskbar_dir)):
         if not _is_launcher_lnk(info) or not _lnk_needs_repair(info, app_dir):
             continue
         pyw, args, work, ico = _lnk_args(app_dir)
@@ -565,9 +920,8 @@ def _create_startup_lnk() -> bool:
     return _create_lnk(STARTUP_DIR / LNK_NAME, pyw, args, work, ico)
 
 def _remove_startup_lnk() -> bool:
-    p = STARTUP_DIR / LNK_NAME
     try:
-        p.unlink(missing_ok=True)
+        (STARTUP_DIR / LNK_NAME).unlink(missing_ok=True)
         return True
     except Exception:
         return False
@@ -577,228 +931,35 @@ def _create_start_menu_lnk() -> bool:
     pyw, args, work, ico = _lnk_args()
     return _create_lnk(START_MENU_DIR / LNK_NAME, pyw, args, work, ico)
 
-# ── 設定 ──────────────────────────────────────────────────────────────────────
-def _load_settings() -> dict:
-    if SETTINGS.exists():
-        try:
-            d = json.loads(SETTINGS.read_text(encoding="utf-8"))
-            if _migrate_settings_paths(d):
-                _save_settings(d)
-            d["custom_items"] = [i for i in d.get("custom_items", [])
-                                 if not _should_skip(Path(i["path"]))]
-            d.setdefault("pinned", [])
-            d["pinned"] = [x for x in d["pinned"] if not _should_skip(Path(x))]
-            d.setdefault("recent_tasks", [])
-            d.setdefault("hidden_desktop", [])
-            d["order"] = _clean_order(d.get("order", []))
-            d["kinds"] = _clean_kinds(d.get("kinds", {}))
-            return d
-        except Exception:
-            pass
-    return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": [],
-            "order": [], "kinds": {}}
-
-def _save_settings(d: dict):
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-
-# ── デスクトップアイテム ──────────────────────────────────────────────────────
-def _folder_has_custom_icon(folder: Path) -> bool:
-    ini = folder / "desktop.ini"
-    if not ini.exists():
-        return False
+def _ensure_ico():
+    if ICO_PATH.exists():
+        return
     try:
-        t = ini.read_bytes().decode("utf-8", errors="ignore")
-        return "IconResource" in t or "IconFile" in t
-    except Exception:
-        return False
+        from PIL import Image, ImageDraw
+        sizes, frames = [16, 32, 48, 64, 128, 256], []
+        for sz in sizes:
+            img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            m = max(1, sz // 10)
+            d.ellipse([m, m, sz - m - 1, sz - m - 1], fill=(124, 95, 200, 255))
+            r = sz // 5; c = sz // 2
+            d.ellipse([c - r, c - r, c + r, c + r], fill=(255, 255, 255, 220))
+            frames.append(img)
+        frames[0].save(str(ICO_PATH), format="ICO", append_images=frames[1:],
+                       sizes=[(s, s) for s in sizes])
+    except Exception as e:
+        _log(f"ico: {e}")
 
-def get_desktop_items() -> list:
-    items, seen = [], set()
-    for dp, badge in DESKTOP_PATHS:
-        if not dp.exists():
-            continue
-        for p in sorted(dp.iterdir(), key=lambda x: (x.is_file(), x.name.lower())):
-            if _should_skip(p):
-                continue
-            key = p.name.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            items.append({
-                "label": p.stem if p.suffix else p.name,
-                "path": str(p),
-                "badge": badge,
-                "source": "desktop",
-                "is_dir": p.is_dir(),
-                "ext": p.suffix.lower(),
-                "custom_icon": p.is_dir() and _folder_has_custom_icon(p),
-            })
-    return items
 
-# ── アイコン抽出 (ctypes → base64 PNG) ───────────────────────────────────────
-class _SHFI(ctypes.Structure):
-    _fields_ = [("hIcon", ctypes.c_void_p), ("iIcon", ctypes.c_int),
-                ("dwAttributes", ctypes.c_uint32),
-                ("szDisplayName", ctypes.c_wchar * 260),
-                ("szTypeName", ctypes.c_wchar * 80)]
-
-class _BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [("biSize",ctypes.c_uint32),("biWidth",ctypes.c_int32),
-                ("biHeight",ctypes.c_int32),("biPlanes",ctypes.c_uint16),
-                ("biBitCount",ctypes.c_uint16),("biCompression",ctypes.c_uint32),
-                ("biSizeImage",ctypes.c_uint32),("biXPelsPerMeter",ctypes.c_int32),
-                ("biYPelsPerMeter",ctypes.c_int32),("biClrUsed",ctypes.c_uint32),
-                ("biClrImportant",ctypes.c_uint32)]
-
-def _shell_icon_b64(path: str, sz: int = 48) -> str | None:
-    try:
-        from PIL import Image
-    except ImportError:
-        return None
-    shfi = _SHFI()
-    res  = ctypes.windll.shell32.SHGetFileInfoW(
-        path, 0, ctypes.byref(shfi), ctypes.sizeof(shfi), 0x100)
-    if not res or not shfi.hIcon:
-        return None
-    hdc = hdc_mem = hbm = None
-    try:
-        hdc     = ctypes.windll.user32.GetDC(None)
-        hdc_mem = ctypes.windll.gdi32.CreateCompatibleDC(hdc)
-        bih = _BITMAPINFOHEADER(biSize=40, biWidth=sz, biHeight=-sz,
-                                biPlanes=1, biBitCount=32)
-        ppvBits = ctypes.c_void_p()
-        hbm = ctypes.windll.gdi32.CreateDIBSection(hdc, ctypes.byref(bih), 0,
-                                                    ctypes.byref(ppvBits), None, 0)
-        ctypes.windll.gdi32.SelectObject(hdc_mem, hbm)
-        ctypes.windll.user32.DrawIconEx(hdc_mem, 0, 0, shfi.hIcon, sz, sz, 0, None, 0x0003)
-        raw = bytearray(sz * sz * 4)
-        ctypes.windll.gdi32.GetBitmapBits(hbm, len(raw),
-                                           (ctypes.c_byte * len(raw)).from_buffer(raw))
-        for i in range(0, len(raw), 4):
-            raw[i], raw[i+2] = raw[i+2], raw[i]
-        img = Image.frombytes("RGBA", (sz, sz), bytes(raw))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return base64.b64encode(buf.getvalue()).decode()
-    except Exception:
-        return None
-    finally:
-        ctypes.windll.user32.DestroyIcon(shfi.hIcon)
-        if hbm:    ctypes.windll.gdi32.DeleteObject(hbm)
-        if hdc_mem: ctypes.windll.gdi32.DeleteDC(hdc_mem)
-        if hdc:    ctypes.windll.user32.ReleaseDC(None, hdc)
-
-def _dominant_hex(b64_png: str) -> str | None:
-    try:
-        from PIL import Image
-        img = Image.open(io.BytesIO(base64.b64decode(b64_png))).convert("RGBA").resize((16, 16))
-        counts: dict = {}
-        for r, g, b, a in img.getdata():
-            if a < 60: continue
-            if max(r,g,b) > 240 and min(r,g,b) > 215: continue
-            if max(r,g,b) < 30: continue
-            k = (r//32*32, g//32*32, b//32*32)
-            counts[k] = counts.get(k, 0) + 1
-        if not counts:
-            return None
-        best = max(counts, key=lambda k: counts[k])
-        return "#{:02X}{:02X}{:02X}".format(*best)
-    except Exception:
-        return None
-
-# ── CSV ログ ──────────────────────────────────────────────────────────────────
-CSV_FIELDS = ["開始", "終了", "分", "タスク", "メモ"]
-
-def today_csv():
-    return LOGS_DIR / f"{datetime.date.today()}.csv"
-
-def read_records() -> list:
-    f = today_csv()
-    if not f.exists():
-        return []
-    with open(f, encoding="utf-8-sig", newline="") as fp:
-        return list(csv.DictReader(fp))
-
-def _write_all(rows: list):
-    with open(today_csv(), "w", encoding="utf-8-sig", newline="") as fp:
-        w = csv.DictWriter(fp, fieldnames=CSV_FIELDS)
-        w.writeheader()
-        w.writerows(rows)
-
-def append_start_record(task: str):
-    f = today_csv()
-    write_hdr = not f.exists()
-    with open(f, "a", encoding="utf-8-sig", newline="") as fp:
-        w = csv.DictWriter(fp, fieldnames=CSV_FIELDS)
-        if write_hdr:
-            w.writeheader()
-        w.writerow({"開始": datetime.datetime.now().strftime("%H:%M:%S"),
-                    "終了": "", "分": "", "タスク": task, "メモ": ""})
-
-def finish_record(task: str, start: datetime.datetime,
-                  end: datetime.datetime, memo: str = ""):
-    rows = read_records()
-    for r in reversed(rows):
-        if r.get("タスク") == task and r.get("終了", "") == "":
-            r["終了"] = end.strftime("%H:%M:%S")
-            r["分"]   = str(int((end - start).total_seconds() / 60))
-            r["メモ"] = memo
-            _write_all(rows)
-            return
-    f = today_csv()
-    write_hdr = not f.exists()
-    with open(f, "a", encoding="utf-8-sig", newline="") as fp:
-        w = csv.DictWriter(fp, fieldnames=CSV_FIELDS)
-        if write_hdr:
-            w.writeheader()
-        w.writerow({"開始": start.strftime("%H:%M:%S"), "終了": end.strftime("%H:%M:%S"),
-                    "分": str(int((end - start).total_seconds() / 60)),
-                    "タスク": task, "メモ": memo})
-
-def find_unfinished():
-    for i, r in enumerate(read_records()):
-        if r.get("終了", "") == "":
-            return i, r
-    return None, None
-
-def close_unfinished(idx: int):
-    rows = read_records()
-    end  = datetime.datetime.now()
-    r    = rows[idx]
-    r["終了"] = end.strftime("%H:%M:%S")
-    try:
-        start = datetime.datetime.combine(datetime.date.today(),
-                    datetime.time.fromisoformat(r["開始"]))
-        r["分"] = str(int((end - start).total_seconds() / 60))
-    except Exception:
-        r["分"] = "0"
-    _write_all(rows)
-
-def daily_total_minutes() -> int:
-    return sum(int(r.get("分", 0) or 0) for r in read_records())
-
-def _build_nippo_text(records: list) -> str:
-    today = str(datetime.date.today())
-    lines = [f"# {today} 日報", ""]
-    totals: dict = {}
-    for r in records:
-        t = r.get("タスク", "")
-        totals[t] = totals.get(t, 0) + int(r.get("分", 0) or 0)
-    lines.append("## タスク別合計")
-    for t, m in sorted(totals.items(), key=lambda x: -x[1]):
-        lines.append(f"- {t}: {m}分")
-    lines.append("\n## 詳細")
-    for r in records:
-        lines.append(f"- {r.get('開始','')}〜{r.get('終了','')}  "
-                     f"{r.get('タスク','')}  {r.get('メモ','')}")
-    return "\n".join(lines)
-
-# ── ウィンドウ表示 ────────────────────────────────────────────────────────────
+# ── ウィンドウ表示・終了 ───────────────────────────────────────────────────────
 def _show_window(api):
-    """非表示・最小化から戻して前面に出す。"""
-    w = api.window
+    """非表示・最小化から戻して前面に出す。画面がまだ出来ていなければ何もしない
+    （起動中に 2 回目の起動が来ても待たない＝起動途中の画面とぶつからない）。"""
+    w = api._window
     if not w or api._quitting:
+        return
+    if not api._shown.is_set():
+        _log("show requested while starting: window will appear by itself")
         return
     w.show()
     if api._minimized:
@@ -807,34 +968,30 @@ def _show_window(api):
     api._win_visible = True
 
 def _toggle_window(api):
-    if not api.window or api._quitting:
+    if not api._window or api._quitting or not api._shown.is_set():
         return
     if api._win_visible:
-        api.window.hide()
+        api._window.hide()
         api._win_visible = False
     else:
         _show_window(api)
 
-# ── 終了 ──────────────────────────────────────────────────────────────────────
 def _quit_app(api, reason: str = ""):
-    """本当に終了する。トレイ・ホットキー・待ち受けソケットを止めてから
-    ウィンドウを閉じ、最後は必ずプロセスを終わらせる（何度呼んでもよい）。"""
+    """本当に終了する（何度呼んでもよい）。最後は必ずプロセスを終わらせる。"""
     with api._quit_lock:
         if api._quitting:
             return
         api._quitting = True
     _log(f"quit requested ({reason})")
-    # 何かが引っかかっても 5 秒後には必ず終わる
     wd = threading.Timer(5.0, lambda: (_log("quit watchdog: os._exit"), os._exit(0)))
     wd.daemon = True
     wd.start()
     _cleanup(api)
-    if api.window:
+    if api._window:
         try:
-            api.window.destroy()     # closing で _quitting を見て閉じるのを許可
+            api._window.destroy()
         except Exception as e:
             _log(f"destroy failed: {e}")
-    # webview.start() が戻れば、メイン側でも os._exit する
 
 def _cleanup(api):
     """ウィンドウ以外の後片付け。"""
@@ -843,15 +1000,13 @@ def _cleanup(api):
             api.stop_timer("（ランチャー終了時に自動停止）")
         except Exception as e:
             _log(f"stop_timer at quit failed: {e}")
-    h = api._hotkey_obj
-    api._hotkey_obj = None
+    h, api._hotkey_obj = api._hotkey_obj, None
     if h:
         try:
             h.stop()
         except Exception:
             pass
-    icon = api._tray_icon
-    api._tray_icon = None
+    icon, api._tray_icon = api._tray_icon, None
     if icon:
         try:
             icon.stop()
@@ -863,366 +1018,531 @@ def _cleanup(api):
         except Exception:
             pass
 
-# ── JS API ────────────────────────────────────────────────────────────────────
+
+def _j(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False)
+
+def _err(msg: str) -> str:
+    return _j({"ok": False, "error": msg})
+
+
+# ── 画面から呼ぶ関数（JS API） ────────────────────────────────────────────────
 class LauncherAPI:
+    """公開（_ なし）にしてよいのはメソッドだけ。値は必ず _ 付きにする（先頭の説明を参照）。"""
+
     def __init__(self):
-        self.window = None
-        self._settings = _load_settings()
-        self._timer_on    = False
+        _ensure_dirs()
+        self._lock          = threading.RLock()     # 設定の読み書き
+        self._settings      = _load_settings()
+        self._window        = None
+        self._shown         = threading.Event()
+        self._ui_ready      = threading.Event()
+        self._timer_on      = False
         self._timer_start: datetime.datetime | None = None
-        self._timer_task  = ""
+        self._timer_task    = ""
         self._uf_idx, self._uf_rec = find_unfinished()
-        self._hotkey_active: str | None = None
-        self._hotkey_error:  str | None = None
+        self._hotkey_active = None
+        self._hotkey_error  = None
         self._hotkey_obj    = None
         self._win_visible   = True
         self._minimized     = False
         self._tray_icon     = None
-        self._singleton: "SingleInstance | None" = None
+        self._singleton     = None
         self._quitting      = False
         self._quit_lock     = threading.Lock()
+        self._nippo         = {"state": "idle"}
+        self._nippo_lock    = threading.Lock()
+
+    def _save(self) -> str | None:
+        """設定を保存。失敗したら日本語のエラー文を返す。"""
+        try:
+            _save_settings(self._settings)
+            return None
+        except Exception as e:
+            _log(f"save settings failed: {e}")
+            return f"保存できませんでした: {e}"
 
     def _on_hotkey(self):
         _toggle_window(self)
 
+    # ── 起動 ──────────────────────────────────────────────────────────────────
+    def ui_ready(self, info=None):
+        """画面の初期化が終わったら JS から呼ばれる（起動時間の記録）。"""
+        self._ui_ready.set()
+        _stage(f"ui ready {json.dumps(info, ensure_ascii=False) if info else ''}".strip())
+        return "ok"
+
     # ── アイテム ──────────────────────────────────────────────────────────────
     def get_items(self):
-        desktop = get_desktop_items()
-        custom  = self._settings.get("custom_items", [])
-        hidden  = set(self._settings.get("hidden_desktop", []))
-        pinned  = set(self._settings.get("pinned", []))
-        kinds   = _clean_kinds(self._settings.get("kinds", {}))
-        result  = []
-        for it in desktop + custom:
-            if it.get("source") == "desktop" and it["path"] in hidden:
-                continue
-            d = dict(it)
+        with self._lock:
+            s = self._settings
+            hidden = set(s["hidden_desktop"])
+            pinned = set(s["pinned"])
+            kinds, labels = s["kinds"], s["labels"]
+            custom = [dict(i) for i in s["custom_items"]]
+            order = list(s["order"])
+        desktop = [d for d in get_desktop_items() if d["path"] not in hidden]
+        dpaths = [d["path"] for d in desktop]
+        result = []
+        for it in desktop:
+            if it["path"] in labels:
+                it["label"] = labels[it["path"]]
+            result.append(it)
+        for c in custom:
+            if any(_same_path(c["path"], p) for p in dpaths):
+                continue                       # デスクトップにもあるものは 1 枚だけ
+            result.append(_custom_item_view(c))
+        for d in result:
             d["pinned"] = d["path"] in pinned
             d["kind_auto"] = _auto_kind(d)
             d["kind"] = kinds.get(d["path"], d["kind_auto"])
             d["kind_custom"] = d["path"] in kinds
-            result.append(d)
-        result = _apply_order(result, self._settings.get("order", []))
-        return json.dumps(result, ensure_ascii=False)
+        return _j(_apply_order(result, order))
 
-    def save_order(self, paths, path=None, pinned=None):
-        """カードの並び順を保存する。path と pinned があれば、そのカードの
-        お気に入りも同時に切り替える（区切りをまたいでドラッグしたとき）。"""
-        if not isinstance(paths, list):
-            return json.dumps({"ok": False, "error": "並び順の形がおかしいです"},
-                              ensure_ascii=False)
-        self._settings["order"] = _merge_order(paths, self._settings.get("order", []))
-        if isinstance(path, str) and path and isinstance(pinned, bool):
-            pl = self._settings.setdefault("pinned", [])
-            if pinned and path not in pl:
-                pl.append(path)
-            elif not pinned and path in pl:
-                self._settings["pinned"] = [p for p in pl if p != path]
-        try:
-            _save_settings(self._settings)
-        except Exception as e:
-            _log(f"save_order failed: {e}")
-            return json.dumps({"ok": False, "error": f"保存できませんでした: {e}"},
-                              ensure_ascii=False)
-        return json.dumps({"ok": True})
+    def get_icons(self, paths):
+        """アイコンをまとめて返す {パス: {icon, color}}。URL はアイコンなし。"""
+        out = {}
+        for p in paths if isinstance(paths, list) else []:
+            if not isinstance(p, str) or not p or _is_url(p):
+                continue
+            b64 = _shell_icon_b64(p)
+            if b64:
+                out[p] = {"icon": b64, "color": _dominant_hex(b64)}
+        return _j(out)
 
     def get_icon(self, path: str):
-        b64 = _shell_icon_b64(path)
-        if b64:
-            return json.dumps({"icon": b64, "color": _dominant_hex(b64)})
-        return json.dumps({"icon": None, "color": None})
+        return _j(json.loads(self.get_icons([path])).get(path, {"icon": None, "color": None}))
 
-    def open_item(self, path: str):
-        path = (path or "").strip()
+    def open_item(self, path):
+        path = (path or "").strip() if isinstance(path, str) else ""
         if path.strip("\\/. ") == "" or (len(path) <= 3 and path[1:2] == ":"):
-            # 空・"\\"・"/"・"." やドライブ直下だけのパスはシェルに渡さない
-            return json.dumps({"error": f"開けないパスです:「{path}」"}, ensure_ascii=False)
+            return _j({"error": f"開けないパスです:「{path}」"})
         try:
-            if path.startswith("http://") or path.startswith("https://"):
+            if _is_url(path):
                 import webbrowser
                 webbrowser.open(path)
-                return json.dumps({"ok": True})
-            p = Path(path)
-            if not p.exists():
-                return json.dumps(
-                    {"error": f"ファイルが見つかりません:\n{path}"}, ensure_ascii=False)
-            os.startfile(str(p))
-            return json.dumps({"ok": True})
+                return _j({"ok": True})
+            if not os.path.exists(path):
+                return _j({"error": f"ファイルが見つかりません:\n{path}"})
+            os.startfile(path)
+            return _j({"ok": True})
         except Exception as e:
-            return json.dumps({"error": str(e)}, ensure_ascii=False)
+            return _j({"error": str(e)})
 
-    def add_custom_item(self, label: str, path: str, is_web: bool = False, kind=None):
-        path   = _clean_path(path)
-        is_web = path.startswith("http://") or path.startswith("https://")
-        item   = {"label": label.strip() or Path(path).stem, "path": path,
-                  "source": "custom", "badge": "", "is_dir": False,
-                  "ext": "" if is_web else Path(path).suffix.lower(),
-                  "custom_icon": False}
-        self._settings.setdefault("custom_items", []).append(item)
-        if kind in KINDS:                       # 追加の画面で種類を選んだときだけ保存
-            self._settings.setdefault("kinds", {})[path] = kind
-        _save_settings(self._settings)
-        return "ok"
+    def add_custom_item(self, label, path, kind=None):
+        path = _clean_path(path if isinstance(path, str) else "")
+        label = (label or "").strip() if isinstance(label, str) else ""
+        if not path:
+            return _err("パスまたは URL を入れてください")
+        if not _is_url(path):
+            if not os.path.exists(path):
+                return _err(f"見つかりません:\n{path}")
+        with self._lock:
+            s = self._settings
+            if any(_same_path(i["path"], path) for i in s["custom_items"]):
+                return _err("もう追加されています")
+            hid = [h for h in s["hidden_desktop"] if _same_path(h, path)]
+            if hid:                             # 外したデスクトップのアイテム → 戻す
+                s["hidden_desktop"] = [h for h in s["hidden_desktop"] if h not in hid]
+                if label:
+                    s["labels"][hid[0]] = label
+                if kind in KINDS:
+                    s["kinds"][hid[0]] = kind
+                e = self._save()
+                return _err(e) if e else _j({"ok": True, "path": hid[0], "restored": True})
+            if any(_same_path(d["path"], path) for d in get_desktop_items()):
+                return _err("デスクトップにあるので、もう一覧に出ています")
+            s["custom_items"].append({"label": label or _default_label(path), "path": path})
+            if kind in KINDS:
+                s["kinds"][path] = kind
+            e = self._save()
+        if e:
+            return _err(e)
+        _log(f"add_custom_item: {path}")
+        return _j({"ok": True, "path": path})
 
-    def set_kind(self, path: str, kind=None):
+    def rename_item(self, path, label):
+        """表示名を変える。空にすると元の名前に戻す。ファイル名は変えない。"""
+        if not isinstance(path, str) or not path:
+            return _err("カードが見つかりません")
+        label = (label or "").strip() if isinstance(label, str) else ""
+        with self._lock:
+            s = self._settings
+            custom = [i for i in s["custom_items"] if i["path"] == path]
+            if custom:
+                custom[0]["label"] = label or _default_label(path)
+                new = custom[0]["label"]
+            else:
+                if label:
+                    s["labels"][path] = label
+                else:
+                    s["labels"].pop(path, None)
+                new = label or _default_label(path)
+            e = self._save()
+        return _err(e) if e else _j({"ok": True, "label": new})
+
+    def save_order(self, paths, path=None, pinned=None):
+        """カードの並び順を保存。path と pinned があればお気に入りも切り替える。"""
+        if not isinstance(paths, list):
+            return _err("並び順の形がおかしいです")
+        with self._lock:
+            s = self._settings
+            s["order"] = _merge_order(paths, s["order"])
+            if isinstance(path, str) and path and isinstance(pinned, bool):
+                if pinned and path not in s["pinned"]:
+                    s["pinned"].append(path)
+                elif not pinned:
+                    s["pinned"] = [p for p in s["pinned"] if p != path]
+            e = self._save()
+        return _err(e) if e else _j({"ok": True})
+
+    def set_kind(self, path, kind=None):
         """カードの種類を決める。kind が空なら自動に戻す。"""
         if not isinstance(path, str) or not path:
-            return json.dumps({"ok": False, "error": "カードが見つかりません"}, ensure_ascii=False)
-        kinds = self._settings.setdefault("kinds", {})
-        if kind in KINDS:
-            kinds[path] = kind
-        elif not kind:
-            kinds.pop(path, None)
-        else:
-            return json.dumps({"ok": False, "error": f"知らない種類です: {kind}"},
-                              ensure_ascii=False)
-        try:
-            _save_settings(self._settings)
-        except Exception as e:
-            _log(f"set_kind failed: {e}")
-            return json.dumps({"ok": False, "error": f"保存できませんでした: {e}"},
-                              ensure_ascii=False)
-        return json.dumps({"ok": True, "kind": kinds.get(path), "custom": path in kinds})
+            return _err("カードが見つかりません")
+        if kind and kind not in KINDS:
+            return _err(f"知らない種類です: {kind}")
+        with self._lock:
+            kinds = self._settings["kinds"]
+            if kind:
+                kinds[path] = kind
+            else:
+                kinds.pop(path, None)
+            e = self._save()
+            res = {"ok": True, "kind": kinds.get(path), "custom": path in kinds}
+        return _err(e) if e else _j(res)
 
-    def remove_item(self, path: str):
-        """ランチャーから外す。追加したアイテムは一覧から削除、デスクトップの
-        アイテムは非表示にするだけ（ファイル自体には一切さわらない）。"""
-        custom     = self._settings.get("custom_items", [])
-        was_custom = any(i["path"] == path for i in custom)
-        if was_custom:
-            self._settings["custom_items"] = [i for i in custom if i["path"] != path]
-            kind = "custom"
-        else:
-            hidden = self._settings.setdefault("hidden_desktop", [])
-            if path not in hidden:
-                hidden.append(path)
-            kind = "hidden"
-        pinned = self._settings.get("pinned", [])
-        if path in pinned:
-            self._settings["pinned"] = [p for p in pinned if p != path]
-        order = self._settings.get("order", [])
-        if path in order:
-            self._settings["order"] = [p for p in order if p != path]
-        if kind == "custom":
-            self._settings.get("kinds", {}).pop(path, None)
-        try:
-            _save_settings(self._settings)
-        except Exception as e:
-            _log(f"remove_item save failed: {e}")
-            return json.dumps({"ok": False, "error": f"保存できませんでした: {e}"},
-                              ensure_ascii=False)
+    def toggle_favorite(self, path):
+        if not isinstance(path, str) or not path:
+            return _err("カードが見つかりません")
+        with self._lock:
+            pl = self._settings["pinned"]
+            if path in pl:
+                pl.remove(path)
+                now = False
+            else:
+                pl.append(path)
+                now = True
+            e = self._save()
+        return _err(e) if e else _j({"ok": True, "pinned": now})
+
+    def remove_item(self, path):
+        """ランチャーから外す。追加したものは一覧から消し、デスクトップのものは
+        非表示にするだけ（ファイル自体には一切さわらない）。"""
+        if not isinstance(path, str) or not path:
+            return _err("カードが見つかりません")
+        with self._lock:
+            s = self._settings
+            if any(i["path"] == path for i in s["custom_items"]):
+                s["custom_items"] = [i for i in s["custom_items"] if i["path"] != path]
+                s["kinds"].pop(path, None)
+                kind = "custom"
+            else:
+                if path not in s["hidden_desktop"]:
+                    s["hidden_desktop"].append(path)
+                kind = "hidden"
+            s["pinned"] = [p for p in s["pinned"] if p != path]
+            s["order"]  = [p for p in s["order"] if p != path]
+            e = self._save()
+        if e:
+            return _err(e)
         _log(f"remove_item {kind}: {path}")
-        return json.dumps({"ok": True, "kind": kind})
+        return _j({"ok": True, "kind": kind})
 
-    def browse_path(self) -> str:
+    def get_hidden_items(self):
+        with self._lock:
+            hidden = list(self._settings["hidden_desktop"])
+            labels = dict(self._settings["labels"])
+        return _j([{"path": p, "label": labels.get(p) or _default_label(p),
+                    "exists": os.path.exists(p)} for p in hidden])
+
+    def unhide_item(self, path):
+        with self._lock:
+            s = self._settings
+            if path not in s["hidden_desktop"]:
+                return _err("見つかりません")
+            s["hidden_desktop"] = [p for p in s["hidden_desktop"] if p != path]
+            e = self._save()
+        if e:
+            return _err(e)
+        _log(f"unhide_item: {path}")
+        return _j({"ok": True})
+
+    def browse_path(self):
+        return self._dialog("file")
+
+    def browse_folder(self):
+        return self._dialog("folder")
+
+    def _dialog(self, what: str):
         try:
-            result = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False)
+            import webview
+            kind = webview.FileDialog.OPEN if what == "file" else webview.FileDialog.FOLDER
+            result = self._window.create_file_dialog(kind, allow_multiple=False)
             if result:
-                return json.dumps({"path": result[0]}, ensure_ascii=False)
+                return _j({"path": result[0]})
         except Exception as e:
-            return json.dumps({"path": None, "error": str(e)}, ensure_ascii=False)
-        return json.dumps({"path": None})
-
-    def browse_folder(self) -> str:
-        try:
-            result = self.window.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
-            if result:
-                return json.dumps({"path": result[0]}, ensure_ascii=False)
-        except Exception as e:
-            return json.dumps({"path": None, "error": str(e)}, ensure_ascii=False)
-        return json.dumps({"path": None})
-
-    def toggle_favorite(self, path: str):
-        pinned = self._settings.setdefault("pinned", [])
-        if path in pinned:
-            pinned.remove(path)
-            is_now = False
-        else:
-            pinned.append(path)
-            is_now = True
-        _save_settings(self._settings)
-        return json.dumps({"pinned": is_now})
+            return _j({"path": None, "error": str(e)})
+        return _j({"path": None})
 
     # ── タイマー ──────────────────────────────────────────────────────────────
-    def start_timer(self, task: str):
-        if self._timer_on:
-            return json.dumps({"error": "already running"})
-        self._timer_task  = task.strip() or "作業"
-        self._timer_start = datetime.datetime.now()
-        self._timer_on    = True
-        append_start_record(self._timer_task)
-        recent = self._settings.setdefault("recent_tasks", [])
-        if self._timer_task in recent:
-            recent.remove(self._timer_task)
-        recent.insert(0, self._timer_task)
-        self._settings["recent_tasks"] = recent[:20]
-        _save_settings(self._settings)
-        return json.dumps({"started": True, "task": self._timer_task})
+    def start_timer(self, task):
+        task = (task or "").strip() if isinstance(task, str) else ""
+        with self._lock:                        # 計測は同時に 1 つだけ
+            if self._timer_on:
+                return _j({"error": "タイマーは動いています。先に停止してください"})
+            self._timer_task  = task or "作業"
+            self._timer_start = datetime.datetime.now().replace(microsecond=0)
+            append_start_record(self._timer_task, self._timer_start)
+            self._timer_on = True
+            recent = [t for t in self._settings["recent_tasks"] if t != self._timer_task]
+            self._settings["recent_tasks"] = ([self._timer_task] + recent)[:20]
+            self._save()
+        return _j({"started": True, "task": self._timer_task,
+                   "recent": self._settings["recent_tasks"]})
 
     def stop_timer(self, memo: str = ""):
-        if not self._timer_on:
-            return json.dumps({"error": "not running"})
-        end     = datetime.datetime.now()
-        finish_record(self._timer_task, self._timer_start, end, memo)
-        elapsed = int((end - self._timer_start).total_seconds())
-        self._timer_on    = False
-        self._timer_start = None
-        self._timer_task  = ""
-        return json.dumps({"stopped": True, "elapsed": elapsed,
-                           "total": daily_total_minutes()})
+        with self._lock:
+            if not self._timer_on:
+                return _j({"error": "タイマーは止まっています"})
+            end = datetime.datetime.now().replace(microsecond=0)
+            finish_record(self._timer_task, self._timer_start, end,
+                          (memo or "").strip() if isinstance(memo, str) else "")
+            elapsed = int((end - self._timer_start).total_seconds())
+            self._timer_on, self._timer_start, self._timer_task = False, None, ""
+        return _j({"stopped": True, "elapsed": elapsed, "total": daily_total_minutes()})
 
     def get_timer_state(self):
         elapsed = 0
         if self._timer_on and self._timer_start:
             elapsed = int((datetime.datetime.now() - self._timer_start).total_seconds())
-        return json.dumps({"running": self._timer_on, "task": self._timer_task,
-                           "elapsed": elapsed, "total": daily_total_minutes()})
+        return _j({"running": self._timer_on, "task": self._timer_task,
+                   "elapsed": elapsed, "total": daily_total_minutes()})
 
     def get_today_records(self):
-        return json.dumps(read_records(), ensure_ascii=False)
+        recs = read_records()
+        run = self._timer_start.strftime("%H:%M:%S") if self._timer_on else None
+        return _j({"records": [dict(r, idx=i, running=(r["終了"] == "" and r["開始"] == run))
+                               for i, r in enumerate(recs)],
+                   "totals": task_totals(recs), "total": daily_total_minutes()})
 
     def get_recent_tasks(self):
-        return json.dumps(self._settings.get("recent_tasks", []))
+        return _j(self._settings["recent_tasks"])
 
-    # ── 未完了記録 ────────────────────────────────────────────────────────────
+    def _check_row(self, rows, idx, start, task):
+        if not isinstance(idx, int) or not (0 <= idx < len(rows)):
+            return "記録が見つかりません。記録を開き直してください"
+        if rows[idx]["開始"] != start or rows[idx]["タスク"] != task:
+            return "記録が変わっています。記録を開き直してください"
+        return None
+
+    def update_record(self, idx, start, task, new_task, new_memo):
+        """記録のタスク名・メモを直す（idx と 開始・タスクで同じ行か確かめる）。"""
+        new_task = (new_task or "").strip() if isinstance(new_task, str) else ""
+        if not new_task:
+            return _err("タスク名が空です")
+        with _rec_lock:
+            rows = read_records()
+            e = self._check_row(rows, idx, start, task)
+            if e:
+                return _err(e)
+            rows[idx]["タスク"] = new_task
+            rows[idx]["メモ"] = (new_memo or "").strip() if isinstance(new_memo, str) else ""
+            _write_all(rows)
+        if self._timer_on and self._timer_start and \
+                start == self._timer_start.strftime("%H:%M:%S") and task == self._timer_task:
+            self._timer_task = new_task
+        return _j({"ok": True})
+
+    def delete_record(self, idx, start, task):
+        with _rec_lock:
+            rows = read_records()
+            e = self._check_row(rows, idx, start, task)
+            if e:
+                return _err(e)
+            if self._timer_on and rows[idx]["終了"] == "" and \
+                    rows[idx]["開始"] == self._timer_start.strftime("%H:%M:%S"):
+                return _err("計測中の記録は、停止してから消してください")
+            rows.pop(idx)
+            _write_all(rows)
+        return _j({"ok": True})
+
+    # ── 未完了記録（前回の起動で止め忘れたもの） ────────────────────────────────
     def get_unfinished(self):
         if self._uf_idx is not None:
-            return json.dumps({"found": True, "record": self._uf_rec})
-        return json.dumps({"found": False})
+            return _j({"found": True, "record": self._uf_rec})
+        return _j({"found": False})
 
-    def handle_unfinished(self, action: str):
-        if self._uf_idx is not None and action == "close":
-            close_unfinished(self._uf_idx)
+    def handle_unfinished(self, action):
+        """close = 今の時刻で終了 / keep = そのまま残す / delete = 記録を消す"""
+        idx, rec = self._uf_idx, self._uf_rec
         self._uf_idx = self._uf_rec = None
-        return "ok"
+        if idx is None or action not in ("close", "delete"):
+            return _j({"ok": True})
+        with _rec_lock:
+            rows = read_records()
+            if idx >= len(rows) or rows[idx]["開始"] != rec["開始"] or rows[idx]["終了"]:
+                return _err("記録が変わっていたので、何もしませんでした")
+            if action == "close":
+                close_unfinished(idx)
+            else:
+                rows.pop(idx)
+                _write_all(rows)
+        return _j({"ok": True})
 
     # ── 日報 ──────────────────────────────────────────────────────────────────
-    def make_nippo(self):
+    def start_nippo(self, overwrite=False):
+        """日報づくりを裏で始める。すでにファイルがあれば、まず確認を返す。"""
+        out = nippo_path()
+        with self._nippo_lock:
+            if self._nippo.get("state") == "running":
+                return _j({"ok": True, "running": True})
+            if out.exists() and not overwrite:
+                return _j({"ok": False, "exists": True, "file": str(out), "name": out.name})
+            self._nippo = {"state": "running", "file": str(out)}
         records = read_records()
-        text    = _build_nippo_text(records)
-        if CLAUDE.exists():
+        threading.Thread(target=self._nippo_worker, args=(records, out),
+                         daemon=True, name="nippo").start()
+        return _j({"ok": True, "running": True})
+
+    def _nippo_worker(self, records, out):
+        try:
+            res = make_nippo_file(records, out)
+            res["state"] = "done"
+            _log(f"nippo saved: {out.name} (fallback={res['fallback']})")
             try:
-                r = subprocess.run(
-                    [str(CLAUDE), "-p",
-                     f"以下の作業記録をもとに日報文を作成してください:\n{text}"],
-                    capture_output=True, text=True, encoding="utf-8", timeout=60)
-                if r.returncode == 0 and r.stdout.strip():
-                    text = r.stdout.strip()
-            except Exception:
-                pass
-        NIPPO_DIR.mkdir(parents=True, exist_ok=True)
-        fname = NIPPO_DIR / f"{datetime.date.today()}.md"
-        fname.write_text(text, encoding="utf-8")
-        return json.dumps({"text": text, "file": str(fname)}, ensure_ascii=False)
+                os.startfile(str(out))          # 持ち主が「日報」を押したときだけ開く
+            except Exception as e:
+                res["open_error"] = str(e)
+        except Exception as e:
+            res = {"state": "error", "error": str(e), "file": str(out)}
+            _log(f"nippo failed: {e}")
+        with self._nippo_lock:
+            self._nippo = res
 
-    def quit_app(self):
-        """画面の「終了」ボタンから。JS への返事を先に返してから終了する。"""
-        threading.Thread(target=_quit_app, args=(self, "ui"), daemon=True).start()
-        return "ok"
+    def get_nippo_status(self):
+        with self._nippo_lock:
+            st = dict(self._nippo)
+            if st.get("state") in ("done", "error"):
+                self._nippo = {"state": "idle"}
+        return _j(st)
 
-    def hide_window(self):
-        if self.window:
-            self.window.hide()
-            self._win_visible = False
-        return "ok"
-
-    # ── 設定 ──────────────────────────────────────────────────────────────────
+    # ── 設定・終了 ────────────────────────────────────────────────────────────
     def get_settings(self):
-        return json.dumps({
+        return _j({
             "hotkey":         self._settings.get("hotkey", DEFAULT_HOTKEY),
             "hotkey_active":  self._hotkey_active,
             "hotkey_error":   self._hotkey_error,
             "startup":        self._settings.get("startup", False),
             "startup_exists": (STARTUP_DIR / LNK_NAME).exists(),
-        }, ensure_ascii=False)
+            "hidden_count":   len(self._settings["hidden_desktop"]),
+        })
 
-    def save_hotkey(self, hotkey: str):
-        hotkey = hotkey.strip()
+    def save_hotkey(self, hotkey):
+        hotkey = (hotkey or "").strip() if isinstance(hotkey, str) else ""
         if not hotkey:
-            return json.dumps({"error": "ホットキーが空です"})
-        self._settings["hotkey"] = hotkey
-        _save_settings(self._settings)
-        if self._hotkey_obj:
+            return _j({"error": "ホットキーが空です"})
+        try:
+            from pynput import keyboard
+            keyboard.HotKey.parse(hotkey)
+        except ImportError:
+            pass
+        except Exception as e:
+            return _j({"error": f"ホットキーの書き方が違います（例: <ctrl>+<shift>+<space>）: {e}"})
+        with self._lock:
+            self._settings["hotkey"] = hotkey
+            e = self._save()
+        if e:
+            return _j({"error": e})
+        old, self._hotkey_obj = self._hotkey_obj, None
+        if old:
             try:
-                self._hotkey_obj.stop()
+                old.stop()
             except Exception:
                 pass
-            self._hotkey_obj = None
-        threading.Thread(target=_run_hotkey, args=(self.window, self),
-                         daemon=True).start()
-        return json.dumps({"ok": True})
+        self._hotkey_active = None
+        threading.Thread(target=_run_hotkey, args=(self,), daemon=True, name="hotkey").start()
+        return _j({"ok": True})
 
-    def set_startup(self, enabled: bool):
-        if enabled:
-            ok = _create_startup_lnk()
-        else:
-            ok = _remove_startup_lnk()
+    def set_startup(self, enabled):
+        enabled = bool(enabled)
+        ok = _create_startup_lnk() if enabled else _remove_startup_lnk()
         if ok:
-            self._settings["startup"] = enabled
-            _save_settings(self._settings)
-        return json.dumps({"ok": ok, "startup": self._settings.get("startup", False)})
+            with self._lock:
+                self._settings["startup"] = enabled
+                self._save()
+        return _j({"ok": ok, "startup": self._settings.get("startup", False)})
 
     def create_start_menu_shortcut(self):
-        ok = _create_start_menu_lnk()
-        return json.dumps({"ok": ok})
+        return _j({"ok": _create_start_menu_lnk()})
+
+    def quit_app(self):
+        """設定の「終了」ボタンから。JS への返事を先に返してから終了する。"""
+        threading.Thread(target=_quit_app, args=(self, "ui"), daemon=True).start()
+        return "ok"
 
 
 # ── ホットキー ────────────────────────────────────────────────────────────────
-def _run_hotkey(window, api):
+def _run_hotkey(api):
     try:
         from pynput import keyboard
     except ImportError as e:
         api._hotkey_error = f"pynput: {e}"
         return
-    hotkey_str = api._settings.get("hotkey", DEFAULT_HOTKEY)
     if api._quitting:
         return
+    hotkey_str = api._settings.get("hotkey", DEFAULT_HOTKEY)
     try:
         h = keyboard.GlobalHotKeys({hotkey_str: lambda: api._on_hotkey()})
-        api._hotkey_obj    = h
-        api._hotkey_active = hotkey_str
-        api._hotkey_error  = None
+        api._hotkey_obj = h
         h.start()
+        api._hotkey_active, api._hotkey_error = hotkey_str, None
+        _stage(f"hotkey registered {hotkey_str}")
         h.join()
     except Exception as e:
-        api._hotkey_obj    = None
-        api._hotkey_active = None
-        api._hotkey_error  = str(e)
-        print(f"[hotkey] {e}", file=sys.stderr)
+        api._hotkey_obj, api._hotkey_active, api._hotkey_error = None, None, str(e)
+        _log(f"hotkey failed: {e}")
+
 
 # ── トレイアイコン ─────────────────────────────────────────────────────────────
-def _run_tray(window, api):
+def _tray_image():
+    from PIL import Image, ImageDraw
+    sz = 64
+    img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse([2, 2, sz - 3, sz - 3], fill=(124, 95, 200, 255))
+    d.ellipse([10, 10, sz - 11, sz - 11], fill=(160, 130, 230, 255))
+    r = 10; c = sz // 2
+    d.ellipse([c - r, c - r, c + r, c + r], fill=(255, 255, 255, 240))
+    return img
+
+def _tray_menu(api):
+    import pystray
+    return pystray.Menu(
+        # default=True … トレイアイコンの左クリックでこれが動く（表示/非表示の切り替え）
+        pystray.MenuItem("表示/非表示", lambda icon, item: _toggle_window(api), default=True),
+        pystray.MenuItem("終了", lambda icon, item: _quit_app(api, "tray")),
+    )
+
+def _run_tray(api):
     try:
         import pystray
-        from PIL import Image, ImageDraw
-        sz  = 64
-        img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-        d   = ImageDraw.Draw(img)
-        d.ellipse([2, 2, sz - 3, sz - 3], fill=(124, 95, 200, 255))
-        d.ellipse([10, 10, sz - 11, sz - 11], fill=(160, 130, 230, 255))
-        r  = 10; cx = cy = sz // 2
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 240))
-
-        def on_toggle(icon, item):
-            _toggle_window(api)
-
-        def on_quit(icon, item):
-            _quit_app(api, "tray")
-
-        menu = pystray.Menu(
-            pystray.MenuItem("表示/非表示", on_toggle, default=True),
-            pystray.MenuItem("終了", on_quit),
-        )
-        icon = pystray.Icon("desktop-launcher", img, "デスクトップランチャー", menu)
+        icon = pystray.Icon("desktop-launcher", _tray_image(), "デスクトップランチャー",
+                            _tray_menu(api))
         api._tray_icon = icon
         icon.run_detached()
+        _stage("tray started")
     except Exception as e:
-        print(f"[tray] {e}", file=sys.stderr)
+        _log(f"tray failed: {e}")
+
 
 # ── エントリポイント ──────────────────────────────────────────────────────────
 def main():
+    _ensure_dirs()
+    _stage("process start")
     _ensure_ico()
     api = LauncherAPI()
+    _stage("settings loaded")
 
     inst = SingleInstance(on_show=lambda: _show_window(api))
     state = inst.acquire()
@@ -1234,38 +1554,40 @@ def main():
     api._singleton = inst
     _log(f"started (primary) {sys.executable} {__file__}")
 
-    html_content = UI_HTML.read_text(encoding="utf-8")
-
+    import webview
+    _stage("webview imported")
     window = webview.create_window(
         title="デスクトップランチャー",
-        html=html_content,
+        html=UI_HTML.read_text(encoding="utf-8"),
         js_api=api,
-        width=960,
-        height=720,
-        min_size=(720, 500),
+        width=960, height=720, min_size=(720, 500),
         background_color="#d8c8f5",
         easy_drag=False,
     )
-    api.window = window
+    api._window = window
 
     def _on_closing():
         if api._quitting:
             return True              # 本当の終了 → 閉じてよい
-        # × ボタン → トレイに隠すだけ（プロセスは 1 つのまま）
-        api._win_visible = False
+        api._win_visible = False     # × → トレイに隠すだけ
         window.hide()
         return False
 
+    def _on_shown():
+        api._shown.set()
+        _stage("window shown")
+
     def _on_loaded():
-        window.evaluate_js("initApp()")
-        def _fix_lnks():
+        _stage("page loaded (js api ready)")
+        def _later():
+            time.sleep(3)            # 起動が落ち着いてから
             try:
-                _repair_shortcuts()      # 移動後でも、今のフォルダを指すように直す
+                _repair_shortcuts()
+                if not (START_MENU_DIR / LNK_NAME).exists():
+                    _create_start_menu_lnk()
             except Exception as e:
                 _log(f"shortcut repair error: {e}")
-            if not (START_MENU_DIR / LNK_NAME).exists():
-                _create_start_menu_lnk()
-        threading.Thread(target=_fix_lnks, daemon=True).start()
+        threading.Thread(target=_later, daemon=True, name="shortcuts").start()
 
     def _on_minimized():
         api._minimized = True
@@ -1273,14 +1595,22 @@ def main():
     def _on_restored():
         api._minimized = False
 
+    def _startup_watch():
+        if not api._ui_ready.wait(30) and not api._quitting:
+            _log("ui not ready 30s after start")
+            _dump_threads("ui not ready after 30s")
+
     window.events.closing   += _on_closing
+    window.events.shown     += _on_shown
     window.events.loaded    += _on_loaded
     window.events.minimized += _on_minimized
     window.events.restored  += _on_restored
 
-    threading.Thread(target=_run_tray,   args=(window, api), daemon=True).start()
-    threading.Thread(target=_run_hotkey, args=(window, api), daemon=True).start()
+    threading.Thread(target=_run_tray,   args=(api,), daemon=True, name="tray").start()
+    threading.Thread(target=_run_hotkey, args=(api,), daemon=True, name="hotkey").start()
+    threading.Thread(target=_startup_watch, daemon=True, name="startup-watch").start()
 
+    _stage("webview start")
     try:
         webview.start(debug=False)
     finally:

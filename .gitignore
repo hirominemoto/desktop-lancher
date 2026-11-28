@@ -19,3 +19,7 @@ venv/
 Thumbs.db
 desktop.ini
 *.lnk
+
+# テスト
+tests/ui/node_modules/
+.pytest_cache/

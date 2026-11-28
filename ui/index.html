@@ -289,6 +289,20 @@ body.dragging .drop-zone{display:block}
 .btn-c:hover{background:rgba(255,255,255,.88)}
 
 table.rec{width:100%;border-collapse:collapse;font-size:12px}
+table.rec td.ops{white-space:nowrap;text-align:right}
+table.rec td.ops button{background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:6px}
+table.rec td.ops button:hover{background:rgba(90,60,160,.1)}
+table.rec tr.running td{background:rgba(254,243,199,.7)}
+.bar-row{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:4px}
+.bar-name{flex:0 0 32%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.bar-track{flex:1;height:9px;background:rgba(90,60,160,.08);border-radius:5px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,#9b7fe8,#7c5fc8);border-radius:5px}
+.bar-min{flex:0 0 48px;text-align:right;color:var(--muted)}
+#rec-bars{margin-bottom:10px}
+.hid-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(90,60,160,.06)}
+.hid-row button{font-size:11px;padding:2px 8px}
+#loading-msg{position:absolute;top:60%;width:100%;text-align:center;font-size:12px;color:var(--muted)}
+.mini-btn:disabled{opacity:.55;cursor:wait}
 table.rec th{
   color:var(--muted);font-size:10px;letter-spacing:.3px;
   border-bottom:1px solid rgba(90,60,160,.12);padding:3px 5px;text-align:left;font-weight:400;
@@ -321,7 +335,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 </head>
 <body>
 
-<div id="loading"><div class="spinner"></div></div>
+<div id="loading"><div class="spinner"></div><div id="loading-msg"></div></div>
 
 <div id="app" style="display:none">
   <!-- ── Timer Panel ── -->
@@ -340,13 +354,16 @@ table.rec td.hl{color:var(--text);font-weight:600}
                onkeydown="if(event.key==='Enter')toggleTimer()">
         <datalist id="recents"></datalist>
       </div>
+      <div class="task-row">
+        <input id="memo-input" type="text" placeholder="メモ（任意・停止したとき記録に入ります）" autocomplete="off">
+      </div>
       <div class="timer-bottom">
         <div class="stats-row">
           <div class="stat">今日合計 <b id="total-min">0分</b></div>
         </div>
         <div class="action-row">
           <button class="mini-btn" onclick="showRecords()">📋 記録</button>
-          <button class="mini-btn" onclick="makeNippo()">📝 日報</button>
+          <button class="mini-btn" id="nip-btn" onclick="makeNippo()">📝 日報</button>
           <button class="mini-btn" onclick="showSettings()" title="設定">⚙️</button>
         </div>
       </div>
@@ -361,6 +378,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
     <div class="launcher-header">
       <div class="search-row">
         <input id="search-input" type="text" placeholder="🔍  検索…" oninput="rerender()">
+        <button class="add-btn" id="refresh-btn" onclick="refreshItems()" title="デスクトップを読み直す">↻ 更新</button>
         <button class="add-btn" onclick="showAdd()">＋ 追加</button>
       </div>
       <div class="chips">
@@ -380,6 +398,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <div id="ctx">
   <div class="ctx-i" onclick="cOpen()">🚀 開く</div>
   <div class="ctx-i" onclick="cFav()">★ お気に入り切り替え</div>
+  <div class="ctx-i" onclick="cRename()">✏ 名前を変える</div>
   <div class="ctx-i" onclick="cKind()">🏷 種類を変える</div>
   <div class="ctx-sep"></div>
   <div class="ctx-i" onclick="cMove('left')">◀ 左へ</div>
@@ -438,7 +457,8 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Records dialog -->
 <div class="overlay" id="rec-dlg" style="display:none" onclick="if(event.target===this)closeRec()">
   <div class="dlg" style="max-width:580px;width:90vw">
-    <h3>📋 本日の作業記録</h3>
+    <h3>📋 本日の作業記録 <span id="rec-total" style="font-size:12px;color:var(--muted);font-weight:400"></span></h3>
+    <div id="rec-bars"></div>
     <div id="rec-body" style="max-height:280px;overflow-y:auto;margin-bottom:4px"></div>
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeRec()">閉じる</button>
@@ -450,6 +470,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <div class="overlay" id="nip-dlg" style="display:none" onclick="if(event.target===this)closeNip()">
   <div class="dlg" style="max-width:580px;width:90vw">
     <h3>📝 日報</h3>
+    <p id="nip-info" style="font-size:11px;color:var(--muted);margin-bottom:8px;word-break:break-all"></p>
     <textarea id="nip-body" readonly></textarea>
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeNip()">閉じる</button>
@@ -464,8 +485,9 @@ table.rec td.hl{color:var(--text);font-weight:600}
     <h3>⚠️ 前回の未完了記録</h3>
     <p id="uf-desc" style="color:rgba(20,10,55,.65);font-size:13px;margin-bottom:14px"></p>
     <div class="dlg-btns">
-      <button class="btn-c" onclick="handleUF('ignore')">無視</button>
-      <button class="btn-p" onclick="handleUF('close')">今閉じる</button>
+      <button class="btn-c" onclick="handleUF('delete')">記録を消す</button>
+      <button class="btn-c" onclick="handleUF('keep')">そのまま残す</button>
+      <button class="btn-p" onclick="handleUF('close')">今の時刻で終了</button>
     </div>
   </div>
 </div>
@@ -496,6 +518,11 @@ table.rec td.hl{color:var(--text);font-weight:600}
     </div>
 
     <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px;margin-top:14px">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">外したデスクトップのアイテム <span id="hidden-count"></span></div>
+      <div id="hidden-list" style="max-height:120px;overflow-y:auto;font-size:12px"></div>
+    </div>
+
+    <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px;margin-top:14px">
       <button class="mini-btn" id="quit-btn" onclick="quitApp()" style="font-size:12px;width:100%;justify-content:center;display:flex;color:#c0392b">
         ⏻ ランチャーを終了する
       </button>
@@ -507,6 +534,45 @@ table.rec td.hl{color:var(--text);font-weight:600}
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeSettings()">閉じる</button>
       <button class="btn-p" onclick="saveHotkey()">ホットキーを保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Rename dialog -->
+<div class="overlay" id="ren-dlg" style="display:none" onclick="if(event.target===this)closeRename()">
+  <div class="dlg">
+    <h3>✏ 名前を変える</h3>
+    <p style="font-size:11px;color:var(--muted);margin-bottom:8px">ランチャーでの表示名だけが変わります（ファイル名はそのまま）。空にすると元の名前に戻ります。</p>
+    <input id="ren-input" type="text" onkeydown="if(event.key==='Enter')confirmRename()">
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeRename()">キャンセル</button>
+      <button class="btn-p" onclick="confirmRename()">変える</button>
+    </div>
+  </div>
+</div>
+
+<!-- Record edit dialog -->
+<div class="overlay" id="red-dlg" style="display:none" onclick="if(event.target===this)closeRecEdit()">
+  <div class="dlg">
+    <h3>✏ 記録を直す</h3>
+    <p id="red-time" style="font-size:12px;color:var(--muted);margin-bottom:8px"></p>
+    <input id="red-task" type="text" placeholder="タスク名">
+    <input id="red-memo" type="text" placeholder="メモ">
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeRecEdit()">キャンセル</button>
+      <button class="btn-p" onclick="saveRecEdit()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm dialog（画面の中の確認。Windows のダイアログは出さない） -->
+<div class="overlay" id="cf-dlg" style="display:none;z-index:400">
+  <div class="dlg">
+    <h3 id="cf-title">確認</h3>
+    <p id="cf-msg" style="color:rgba(20,10,55,.65);font-size:13px;margin-bottom:6px;white-space:pre-wrap"></p>
+    <div class="dlg-btns">
+      <button class="btn-c" id="cf-no" onclick="cfAnswer(false)">やめる</button>
+      <button class="btn-p" id="cf-yes" onclick="cfAnswer(true)">はい</button>
     </div>
   </div>
 </div>
@@ -576,49 +642,55 @@ function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/
 // ═══════════════════════════════════════════════════════════
 //  Boot
 // ═══════════════════════════════════════════════════════════
-async function waitApi(){
-  return new Promise(res=>{
-    if(window.pywebview && window.pywebview.api){ res(); return; }
-    window.addEventListener('pywebviewready', res, {once:true});
-    // fallback poll
-    let t = setInterval(()=>{ if(window.pywebview && window.pywebview.api){ clearInterval(t); res(); }}, 80);
-  });
+// 起動: pywebview が API を用意し終えたら（pywebviewready）画面が自分で初期化する。
+// Python から evaluate_js で起こさない（起動途中の画面とぶつからないように）。
+function bootWhenReady(){
+  const go = ()=>{ initApp(); };
+  if(window.pywebview && window.pywebview.api && window.pywebview.api.get_items){ go(); return; }
+  window.addEventListener('pywebviewready', go, {once:true});
+  setTimeout(()=>{
+    if(!initApp._ran){
+      const m=document.getElementById('loading-msg');
+      if(m) m.textContent='起動に時間がかかっています…';
+    }
+  }, 8000);
 }
 
-// initApp は Python の loaded イベント (_on_loaded) からのみ呼ばれる
 async function initApp(){
   if(initApp._ran) return;
   initApp._ran = true;
+  const t0 = performance.now(), tm = {};
   try {
-  // Unfinished record check
-  const uf = JSON.parse(await api().get_unfinished());
-  if(uf.found){
-    document.getElementById('uf-desc').textContent =
-      `「${uf.record['タスク']}」(開始: ${uf.record['開始']}) が未完了です。`;
-    show('uf-dlg');
+    const uf = JSON.parse(await api().get_unfinished());
+    if(uf.found){
+      document.getElementById('uf-desc').textContent =
+        `「${uf.record['タスク']}」(開始: ${uf.record['開始']}) が終わっていません（前回の起動のときの記録）。`;
+      show('uf-dlg');
+    }
+    setRecents(JSON.parse(await api().get_recent_tasks()));
+    tm.prep = Math.round(performance.now()-t0);
+    await loadItems();
+    tm.items = Math.round(performance.now()-t0);
+    updateHotkeyFooter(JSON.parse(await api().get_settings()));
+    await pollTimer();
+  } catch(err) {
+    document.getElementById('grid').innerHTML =
+      `<div style="padding:20px;color:#c0392b;font-size:13px">初期化エラー: ${esc(String(err.message||err))}</div>`;
+    tm.error = String(err.message||err);
   }
-
-  // Recent tasks
-  const rec = JSON.parse(await api().get_recent_tasks());
-  const dl = document.getElementById('recents');
-  rec.forEach(t=>{ const o=document.createElement('option'); o.value=t; dl.appendChild(o); });
-
-  await loadItems();
-
-  const sv = JSON.parse(await api().get_settings());
-  updateHotkeyFooter(sv);
-
   document.getElementById('loading').style.display='none';
   document.getElementById('app').style.display='flex';
-
   setInterval(pollTimer, 1000);
-  } catch(err) {
-    // エラーでもUIを表示する
-    document.getElementById('loading').style.display='none';
-    document.getElementById('app').style.display='flex';
-    document.getElementById('grid').innerHTML =
-      `<div style="padding:20px;color:#c0392b;font-size:13px">初期化エラー: ${err.message||err}</div>`;
-  }
+  tm.total = Math.round(performance.now()-t0);
+  tm.count = items.length;
+  window.__startup = tm;
+  try{ await api().ui_ready(tm); }catch(e){}
+}
+
+function setRecents(list){
+  const dl = document.getElementById('recents');
+  dl.innerHTML = '';
+  (list||[]).forEach(t=>{ const o=document.createElement('option'); o.value=t; dl.appendChild(o); });
 }
 
 function api(){ return window.pywebview.api; }
@@ -628,26 +700,35 @@ function api(){ return window.pywebview.api; }
 // ═══════════════════════════════════════════════════════════
 async function loadItems(){
   const grid = document.getElementById('grid');
-  grid.innerHTML = Array.from({length:16},()=>'<div class="skel"></div>').join('');
-  const data = JSON.parse(await api().get_items());
-  items = data;
+  if(!items.length) grid.innerHTML = Array.from({length:16},()=>'<div class="skel"></div>').join('');
+  items = JSON.parse(await api().get_items());
   rerender();
-  loadIcons(data);
+  loadIcons(items);   // 待たない（アイコンは後から順に付く）
 }
 
+async function refreshItems(){
+  const b=document.getElementById('refresh-btn');
+  b.disabled=true;
+  try{ await loadItems(); toast(`↻ 読み直しました（${items.length}件）`); }
+  catch(e){ toast('⚠ 読み直せませんでした'); }
+  b.disabled=false;
+}
+
+// アイコンは 12 件ずつまとめて取りに行く（1 件ずつ往復しない）
 async function loadIcons(list){
-  for(const it of list){
-    if(iconCache[it.path]||!it.path||it.path.startsWith('http')) continue;
-    try{
-      const r = JSON.parse(await api().get_icon(it.path));
-      if(r.icon){
-        iconCache[it.path] = r;
-        const el = document.querySelector(`[data-p="${CSS.escape(it.path)}"] .tile-icon`);
-        if(el) applyIcon(el, it, r);
-      }
-    }catch(e){}
+  const need = list.filter(it=>it.path && !isUrl(it.path) && !iconCache[it.path]).map(it=>it.path);
+  for(let i=0;i<need.length;i+=12){
+    let r={};
+    try{ r = JSON.parse(await api().get_icons(need.slice(i,i+12))); }catch(e){ continue; }
+    for(const p in r){
+      iconCache[p]=r[p];
+      const el=document.querySelector(`[data-p="${cssq(p)}"] .tile-icon`);
+      const it=items.find(x=>x.path===p);
+      if(el && it) applyIcon(el, it, r[p]);
+    }
   }
 }
+function cssq(s){ return (window.CSS && CSS.escape) ? CSS.escape(s) : s.replace(/["\\]/g,'\\$&'); }
 
 function applyIcon(iconEl, it, r){
   iconEl.innerHTML = `<img src="data:image/png;base64,${r.icon}" alt="">`;
@@ -700,7 +781,7 @@ function rerender(){
   // Restore cached icons
   items.forEach(it=>{
     if(!iconCache[it.path]) return;
-    const el=document.querySelector(`[data-p="${CSS.escape(it.path)}"] .tile-icon`);
+    const el=document.querySelector(`[data-p="${cssq(it.path)}"] .tile-icon`);
     if(el) applyIcon(el, it, iconCache[it.path]);
   });
 }
@@ -982,10 +1063,33 @@ document.addEventListener('click',()=>document.getElementById('ctx').classList.r
 function cOpen(){ if(ctxPath) openIt(ctxPath); }
 
 async function cFav(){
-  if(!ctxPath) return;
-  await api().toggle_favorite(ctxPath);
-  const it=items.find(i=>i.path===ctxPath);
-  if(it){ it.pinned=!it.pinned; rerender(); }
+  const path=ctxPath; if(!path) return;
+  try{
+    const r = JSON.parse(await api().toggle_favorite(path));
+    if(!r.ok){ toast('⚠ '+(r.error||'保存できませんでした')); return; }
+    const it=items.find(i=>i.path===path);
+    if(it){ it.pinned=r.pinned; rerender(); }
+  }catch(e){ toast('⚠ 保存できませんでした'); }
+}
+
+// ── 名前を変える（表示名だけ。ファイル名は変えない）
+let renPath=null;
+function cRename(){
+  const it=items.find(i=>i.path===ctxPath); if(!it) return;
+  renPath=it.path;
+  const inp=document.getElementById('ren-input');
+  inp.value=it.label; show('ren-dlg'); inp.focus(); inp.select();
+}
+function closeRename(){ hide('ren-dlg'); renPath=null; }
+async function confirmRename(){
+  const path=renPath, it=items.find(i=>i.path===path);
+  if(!it){ closeRename(); return; }
+  try{
+    const r=JSON.parse(await api().rename_item(path, document.getElementById('ren-input').value));
+    if(!r.ok){ toast('⚠ '+(r.error||'変えられませんでした')); return; }
+    it.label=r.label; closeRename(); rerender();
+    toast(`✓ 名前を「${r.label}」にしました`);
+  }catch(e){ toast('⚠ 変えられませんでした'); }
 }
 
 async function cDel(){
@@ -1016,10 +1120,13 @@ async function confirmAdd(){
   const label=document.getElementById('add-label').value.trim();
   const path=document.getElementById('add-path').value.trim();
   const kind=document.getElementById('add-kind').value || null;
-  if(!path) return;
-  const isWeb=path.startsWith('http');
-  await api().add_custom_item(label, path, isWeb, kind);
-  closeAdd(); await loadItems();
+  if(!path){ toast('⚠ パスまたは URL を入れてください'); return; }
+  try{
+    const r=JSON.parse(await api().add_custom_item(label, path, kind));
+    if(!r.ok){ toast('⚠ '+(r.error||'追加できませんでした')); return; }
+    closeAdd(); await loadItems();
+    toast(r.restored ? '✓ 外していたアイテムを戻しました' : '✓ 追加しました');
+  }catch(e){ toast('⚠ 追加できませんでした'); }
 }
 
 // ── 種類を変える ──
@@ -1082,17 +1189,22 @@ async function browseFolder(){
 //  Timer
 // ═══════════════════════════════════════════════════════════
 async function toggleTimer(){
-  if(timerOn){
-    const r=JSON.parse(await api().stop_timer(''));
-    timerOn=false; dialState(false);
-    toast(`⏹ ${fmtS(r.elapsed)}  今日合計: ${r.total}分`);
-  } else {
-    const task=(document.getElementById('task-input').value.trim()||'作業');
-    const r=JSON.parse(await api().start_timer(task));
-    if(r.error){ toast('⚠ '+r.error); return; }
-    timerOn=true; dialState(true);
-    toast('▶ 開始: '+r.task);
-  }
+  if(toggleTimer._busy) return;
+  toggleTimer._busy=true;
+  try{
+    if(timerOn){
+      const memoEl=document.getElementById('memo-input');
+      const r=JSON.parse(await api().stop_timer(memoEl.value.trim()));
+      if(r.error){ toast('⚠ '+r.error); }
+      else { memoEl.value=''; toast(`⏹ ${fmtS(r.elapsed)}  今日合計: ${r.total}分`); }
+    } else {
+      const task=(document.getElementById('task-input').value.trim()||'作業');
+      const r=JSON.parse(await api().start_timer(task));
+      if(r.error){ toast('⚠ '+r.error); }
+      else { if(r.recent) setRecents(r.recent); toast('▶ 開始: '+r.task); }
+    }
+    await pollTimer();
+  } finally { toggleTimer._busy=false; }
 }
 
 function dialState(on){
@@ -1121,19 +1233,29 @@ function pad(n){ return String(n).padStart(2,'0'); }
 // ═══════════════════════════════════════════════════════════
 //  Records & Nippo
 // ═══════════════════════════════════════════════════════════
+let recRows = [];
 async function showRecords(){
-  const recs=JSON.parse(await api().get_today_records());
+  const d=JSON.parse(await api().get_today_records());
+  recRows=d.records;
+  document.getElementById('rec-total').textContent = `今日合計 ${d.total}分`;
+  const max=Math.max(1, ...d.totals.map(t=>t[1]));
+  document.getElementById('rec-bars').innerHTML = d.totals.length ? d.totals.map(([t,m])=>
+    `<div class="bar-row"><div class="bar-name" title="${esc(t)}">${esc(t)}</div>
+     <div class="bar-track"><div class="bar-fill" style="width:${Math.round(m/max*100)}%"></div></div>
+     <div class="bar-min">${m}分</div></div>`).join('') : '';
   let html='';
-  if(!recs.length){
+  if(!recRows.length){
     html='<p style="color:rgba(20,10,55,.35);font-size:12px;padding:12px 0">記録がありません</p>';
   } else {
-    html='<table class="rec"><tr><th>開始</th><th>終了</th><th>分</th><th>タスク</th></tr>';
-    recs.forEach(r=>{
-      html+=`<tr>
+    html='<table class="rec"><tr><th>開始</th><th>終了</th><th>分</th><th>タスク</th><th>メモ</th><th></th></tr>';
+    recRows.forEach((r,i)=>{
+      html+=`<tr class="${r.running?'running':''}" data-i="${i}">
         <td>${esc(r['開始']||'')}</td>
-        <td>${esc(r['終了']||'進行中')}</td>
+        <td>${esc(r['終了']||(r.running?'計測中':'未完了'))}</td>
         <td class="hl" style="text-align:right">${esc(r['分']||'—')}</td>
         <td class="hl">${esc(r['タスク']||'')}</td>
+        <td>${esc(r['メモ']||'')}</td>
+        <td class="ops"><button title="直す" onclick="editRec(${i})">✏</button><button title="消す" onclick="delRec(${i})">🗑</button></td>
       </tr>`;
     });
     html+='</table>';
@@ -1143,13 +1265,57 @@ async function showRecords(){
 }
 function closeRec(){ hide('rec-dlg'); }
 
-async function makeNippo(){
-  toast('📝 生成中…');
-  try{
-    const r=JSON.parse(await api().make_nippo());
-    document.getElementById('nip-body').value=r.text;
+let recEditI=null;
+function editRec(i){
+  const r=recRows[i]; if(!r) return;
+  recEditI=i;
+  document.getElementById('red-time').textContent=`${r['開始']}〜${r['終了']||''}`;
+  document.getElementById('red-task').value=r['タスク']||'';
+  document.getElementById('red-memo').value=r['メモ']||'';
+  show('red-dlg'); document.getElementById('red-task').focus();
+}
+function closeRecEdit(){ hide('red-dlg'); recEditI=null; }
+async function saveRecEdit(){
+  const r=recRows[recEditI]; if(!r){ closeRecEdit(); return; }
+  const res=JSON.parse(await api().update_record(r.idx, r['開始'], r['タスク'],
+      document.getElementById('red-task').value, document.getElementById('red-memo').value));
+  if(!res.ok){ toast('⚠ '+res.error); return; }
+  closeRecEdit(); toast('✓ 記録を直しました'); await showRecords();
+}
+async function delRec(i){
+  const r=recRows[i]; if(!r) return;
+  if(!await confirmBox('記録を消す', `「${r['タスク']}」（${r['開始']}〜${r['終了']||''}）の記録を消しますか？`, '消す')) return;
+  const res=JSON.parse(await api().delete_record(r.idx, r['開始'], r['タスク']));
+  if(!res.ok){ toast('⚠ '+res.error); return; }
+  toast('✓ 記録を消しました'); await showRecords(); pollTimer();
+}
+
+// 日報: 押したら裏で作る（作成中…）。同じ日のファイルがあれば上書きしてよいか聞く。
+// できたらファイルを開いて、中身もこの画面に出す。
+async function makeNippo(overwrite){
+  const b=document.getElementById('nip-btn');
+  if(b.disabled) return;
+  let r=JSON.parse(await api().start_nippo(!!overwrite));
+  if(r.exists){
+    if(!await confirmBox('日報の上書き', `${r.name} がもうあります。上書きしますか？`, '上書きする')) return;
+    r=JSON.parse(await api().start_nippo(true));
+  }
+  if(!r.ok){ toast('⚠ '+(r.error||'日報を作れませんでした')); return; }
+  b.disabled=true; b.textContent='⏳ 作成中…';
+  toast('📝 日報を作成中…（1〜2分かかることがあります）');
+  const poll=async()=>{
+    let st;
+    try{ st=JSON.parse(await api().get_nippo_status()); }catch(e){ st={state:'running'}; }
+    if(st.state==='running'){ setTimeout(poll, 1000); return; }
+    b.disabled=false; b.textContent='📝 日報';
+    if(st.state==='error'){ toast('⚠ 日報を作れませんでした: '+(st.error||'')); return; }
+    document.getElementById('nip-body').value=st.text||'';
+    document.getElementById('nip-info').textContent =
+      (st.fallback ? `⚠ Claude で作れなかったので、記録の要約だけ保存しました（${st.error||''}） ` : '✓ 保存しました: ') + (st.file||'');
     show('nip-dlg');
-  }catch(e){ toast('⚠ 生成エラー'); }
+    toast(st.fallback ? '⚠ 要約だけ保存しました' : '✓ 日報を保存しました');
+  };
+  setTimeout(poll, 600);
 }
 function closeNip(){ hide('nip-dlg'); }
 function copyNip(){
@@ -1158,9 +1324,25 @@ function copyNip(){
 }
 
 async function handleUF(action){
-  await api().handle_unfinished(action);
   hide('uf-dlg');
+  try{
+    const r=JSON.parse(await api().handle_unfinished(action));
+    if(!r.ok) toast('⚠ '+r.error);
+    else if(action==='close') toast('✓ 未完了の記録を今の時刻で終了しました');
+    else if(action==='delete') toast('✓ 未完了の記録を消しました');
+  }catch(e){}
 }
+
+// 画面の中の確認（はい=true）。Windows のダイアログは出さない。
+let _cfRes=null;
+function confirmBox(title, msg, yes){
+  document.getElementById('cf-title').textContent=title;
+  document.getElementById('cf-msg').textContent=msg;
+  document.getElementById('cf-yes').textContent=yes||'はい';
+  show('cf-dlg');
+  return new Promise(res=>{ _cfRes=res; });
+}
+function cfAnswer(v){ hide('cf-dlg'); const r=_cfRes; _cfRes=null; if(r) r(v); }
 
 // ═══════════════════════════════════════════════════════════
 //  Utility
@@ -1183,7 +1365,22 @@ async function showSettings() {
   document.getElementById('hotkey-input').value = s.hotkey || '';
   document.getElementById('startup-chk').checked = s.startup_exists;
   updateHotkeyStatus(s);
+  await loadHidden();
   show('settings-dlg');
+}
+
+async function loadHidden(){
+  const list = JSON.parse(await api().get_hidden_items());
+  document.getElementById('hidden-count').textContent = `（${list.length}件）`;
+  document.getElementById('hidden-list').innerHTML = list.length ? list.map(h=>
+    `<div class="hid-row"><span title="${esc(h.path)}">${esc(h.label)}${h.exists?'':' <span style="color:var(--muted)">（今はデスクトップに無し）</span>'}</span>
+     <button class="btn-c" data-hp="${esc(h.path)}" onclick="unhide(this.dataset.hp)">戻す</button></div>`).join('')
+    : '<div style="color:var(--muted)">ありません</div>';
+}
+async function unhide(path){
+  const r = JSON.parse(await api().unhide_item(path));
+  if(!r.ok){ toast('⚠ '+r.error); return; }
+  toast('✓ 一覧に戻しました'); await loadHidden(); await loadItems();
 }
 
 function updateHotkeyStatus(s) {
@@ -1253,6 +1450,8 @@ async function quitApp() {
   toast('ランチャーを終了します…');
   try { await api().quit_app(); } catch(e) {}
 }
+
+bootWhenReady();
 </script>
 </body>
 </html>
