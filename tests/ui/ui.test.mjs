@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HTML = readFileSync(path.join(HERE, '..', '..', 'ui', 'index.html'), 'utf8');
+const RAW_HTML = readFileSync(path.join(HERE, '..', '..', 'ui', 'index.html'), 'utf8');
 const PY = process.env.LAUNCHER_PY || 'py';
 
 class Bridge {
@@ -61,9 +61,11 @@ async function waitFor(fn, ms = 5000, what = '') {
   throw new Error('待ちきれない: ' + what + ' ' + (last instanceof Error ? last.message : ''));
 }
 
-async function startApp({ args = ['fixture'], env = {}, lateApi = false } = {}) {
+async function startApp({ args = ['fixture'], env = {}, lateApi = false, themed = false } = {}) {
   const br = new Bridge(args, env);
   await br.ready;
+  // themed: 着せ替えの部品（ui/themes/*.html）を main._page_html で差し込んだ、本番と同じ画面を使う
+  const HTML = themed ? await br.call('__page', typeof themed === 'string' ? [themed] : []) : RAW_HTML;
   const apiCalls = [];
   const api = new Proxy({}, { get: (_, name) => (typeof name !== 'string' || name === 'then') ? undefined
     : (...a) => { apiCalls.push(name); return br.call(name, a); } });
@@ -459,6 +461,75 @@ test('設定: ホットキー（間違いは表示）・自動起動・スター
   a.click(a.$('#quit-btn'));
   await waitFor(async () => (await a.calls('quit')).length === 1, 3000, '終了');
   assert.equal((await a.calls('quit'))[0].args[0], 'ui');
+}));
+
+// ── 着せ替え ────────────────────────────────────────────────────────────────
+const themeOf = a => a.doc.documentElement.dataset.theme;
+const cards = a => a.$$('#th-grid .th-card').map(c => c.dataset.t);
+
+test('着せ替え: 🎨 から選ぶとその場で切り替わり、保存され、次の起動もその見た目で開く', () => withApp({ themed: true }, async a => {
+  await a.ready();
+  assert.equal(themeOf(a), 'standard');
+  assert.equal(a.$('#theme-status').textContent, '');
+  a.click(a.$('#theme-btn'));
+  assert.ok(a.shown('theme-dlg'));
+  assert.deepEqual(cards(a), ['standard', 'cockpit', 'xmas', 'edo']);
+  assert.equal(a.$('#th-grid .th-card.on').dataset.t, 'standard');
+  assert.equal(a.$$('#th-grid .th-card svg').length, 4);                    // 見本の絵
+
+  a.click(a.$('#th-grid .th-card[data-t="cockpit"]'));
+  assert.equal(themeOf(a), 'cockpit');                                      // 返事を待たずに切り替わる
+  await waitFor(async () => (await a.br.call('__settings')).theme === 'cockpit', 3000, '保存');
+  assert.equal(a.$('#th-grid .th-card.on').dataset.t, 'cockpit');
+  await waitFor(() => /^LCL \d\d:\d\d:\d\d/.test(a.$('#theme-status').textContent), 3000, '時計');
+
+  a.click(a.$('#th-grid .th-card[data-t="xmas"]'));
+  assert.equal(themeOf(a), 'xmas');
+  assert.ok(a.$('#scene .xm-lights') && a.$('#scene .xm-snow'), '雪と電飾');
+  assert.match(a.$('#theme-status').textContent, /クリスマス|よいお年を/);
+
+  a.click(a.$('#th-grid .th-card[data-t="edo"]'));
+  assert.equal(themeOf(a), 'edo');
+  assert.equal(a.$('#scene').children.length, 0);                           // 前の着せ替えの絵は片付く
+  assert.match(a.$('#theme-status').textContent, /^(睦月|如月|弥生|卯月|皐月|水無月|文月|葉月|長月|神無月|霜月|師走) .+日 ・ .の刻$/);
+  await waitFor(async () => (await a.br.call('__settings')).theme === 'edo', 3000, '保存2');
+  assert.match(await a.br.call('__page'), /<html lang="ja" data-theme="edo">/);   // 次の起動
+
+  // タイマーの動きが着せ替えに伝わる（計器の点灯・電飾の速さなど）
+  a.click(a.btn('#theme-dlg', '閉じる'));
+  assert.ok(!a.shown('theme-dlg'));
+  a.click(a.$('#dial-btn'));
+  await waitFor(() => a.doc.documentElement.classList.contains('timer-on'), 3000, '動作中の印');
+  a.click(a.$('#dial-btn'));
+  await waitFor(() => !a.doc.documentElement.classList.contains('timer-on'), 3000, '停止の印');
+
+  // カードの柄の番号は、並べ替えても変わらないようにパスから決まる
+  const v = Object.fromEntries(a.tiles().map(t => [t.dataset.p, t.dataset.v]));
+  assert.ok(Object.values(v).every(x => /^[0-7]$/.test(x)));
+  await a.ctx(a.names().at(-1), '先頭へ');
+  await waitFor(async () => ((await a.br.call('__settings')).order || []).length > 0, 3000, '並べ替え');
+  assert.deepEqual(Object.fromEntries(a.tiles().map(t => [t.dataset.p, t.dataset.v])), v);
+}));
+
+test('着せ替え: 保存してある着せ替えで起動する・保存できないときは元に戻す', () => withApp({ themed: 'xmas' }, async a => {
+  assert.equal(themeOf(a), 'xmas');                                         // 初期化の前から（色がちらつかない）
+  await a.ready();
+  assert.equal(themeOf(a), 'standard');                                     // 設定は standard なので、設定のほうに合わせる
+  await a.br.call('set_theme', ['cockpit']);
+  await a.win.pickTheme('nazo');                                            // 知らない名前は保存されない
+  assert.match(a.toast(), /知らない着せ替え/);
+  assert.equal(themeOf(a), 'standard');
+  assert.equal((await a.br.call('__settings')).theme, 'cockpit');
+}));
+
+test('着せ替え: 部品が無くても（ui/index.html だけでも）スタンダードで動く', () => withApp({}, async a => {
+  await a.ready();
+  assert.equal(themeOf(a), 'standard');
+  a.click(a.$('#theme-btn'));
+  assert.deepEqual(cards(a), ['standard']);
+  await a.br.call('set_theme', ['edo']);                                    // 設定は edo でも、部品が無ければ標準
+  a.win.applyTheme('edo');
+  assert.equal(themeOf(a), 'standard');
 }));
 
 // ── 持ち主の設定のコピーで（持ち主のパソコンだけ） ─────────────────────────────

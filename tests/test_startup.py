@@ -203,6 +203,38 @@ class TestStartupSequence:
         handlers["w"].hide.assert_called_once()
         assert handlers["closing_quit"] == [True]     # 本当の終了のときは閉じる
 
+    def test_window_opens_in_the_saved_theme(self, sandbox, monkeypatch):
+        """選んだ着せ替えは、起動した瞬間から（ウィンドウの地の色も HTML も）その見た目で開く"""
+        sandbox.settings.write_text(json.dumps({"theme": "edo"}), encoding="utf-8")
+        seen, made = {}, []
+
+        class Exit(Exception):
+            pass
+
+        def fake_create_window(**kw):
+            seen.update(kw)
+            raise Exit
+
+        port = __import__("test_core").free_port()
+        real_si = main.SingleInstance
+
+        def single(on_show=None):
+            # mutex_name もテスト用の名前で（持ち主のランチャーが動いていてもぶつからない）
+            made.append(real_si(port=port, mutex_name=main.MUTEX_NAME, on_show=on_show))
+            return made[-1]
+
+        monkeypatch.setattr(webview, "create_window", fake_create_window)
+        monkeypatch.setattr(main, "SingleInstance", single)
+        try:
+            with pytest.raises(Exit):
+                main.main()
+        finally:
+            for inst in made:
+                inst.close()
+        assert seen["background_color"] == main.THEMES["edo"]
+        assert '<html lang="ja" data-theme="edo">' in seen["html"]
+        assert 'html[data-theme="edo"]' in seen["html"]
+
     def test_second_instance_exits_quickly(self, sandbox, monkeypatch):
         class Exit(Exception):
             pass
