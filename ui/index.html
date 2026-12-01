@@ -6,13 +6,17 @@
 <title>デスクトップランチャー</title>
 <style>
 :root {
+  /* 着せ替え（ui/themes/*.html）は、主にこの値を上書きして色を変える。r,g,b の 3 つ組 */
+  --ink:20,10,55; --ac:124,95,200; --ln:90,60,160; --sf:255,255,255;
+  --sh:60,30,120; --sh2:80,50,150; --dlg:244,240,255; --menu:242,238,255;
+  --red:#c0392b; --ok:#27ae60;
   --bg1: #ddd0f8; --bg2: #c9b8f0; --bg3: #e8d5fc;
-  --glass: rgba(255,255,255,0.68);
-  --glass-b: rgba(255,255,255,0.88);
-  --glass-s: 0 8px 32px rgba(90,60,160,0.11);
+  --glass: rgba(var(--sf),0.68);
+  --glass-b: rgba(var(--sf),0.88);
+  --glass-s: 0 8px 32px rgba(var(--ln),0.11);
   --r-panel: 20px; --r-tile: 14px;
   --accent: #7c5fc8; --accent2: #9b7fe8;
-  --text: rgba(20,10,55,0.88); --muted: rgba(20,10,55,0.48);
+  --text: rgba(var(--ink),0.88); --muted: rgba(var(--ink),0.48);
 }
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{height:100%;overflow:hidden;user-select:none}
@@ -50,7 +54,7 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 .clock-area{flex:0 0 auto;text-align:center;min-width:150px}
 #timer-display{
   font-size:52px;font-weight:200;letter-spacing:-2px;
-  color:rgba(20,10,55,.85);font-variant-numeric:tabular-nums;line-height:1;
+  color:rgba(var(--ink),.85);font-variant-numeric:tabular-nums;line-height:1;
   text-shadow:0 2px 20px rgba(100,70,220,.18);
   font-family:"Segoe UI","Yu Gothic UI",sans-serif;
 }
@@ -65,44 +69,44 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 #dial-btn{
   width:60px;height:60px;border-radius:50%;border:none;cursor:pointer;
   background:radial-gradient(circle at 38% 32%,#9c8ef7,#5540e8);
-  box-shadow:0 4px 20px rgba(85,64,232,.5),inset 0 1px 2px rgba(255,255,255,.25);
+  box-shadow:0 4px 20px rgba(85,64,232,.5),inset 0 1px 2px rgba(var(--sf),.25);
   font-size:20px;color:#fff;display:flex;align-items:center;justify-content:center;
   transition:transform .15s,box-shadow .15s;position:relative;
   outline:none;
 }
 #dial-btn::before{
   content:"";position:absolute;inset:3px;border-radius:50%;
-  border:1px solid rgba(255,255,255,.18);
+  border:1px solid rgba(var(--sf),.18);
 }
-#dial-btn:hover{transform:scale(1.08);box-shadow:0 6px 28px rgba(85,64,232,.7),inset 0 1px 2px rgba(255,255,255,.25)}
-#dial-btn.stop{background:radial-gradient(circle at 38% 32%,#f88,#e82255);box-shadow:0 4px 20px rgba(232,34,85,.5),inset 0 1px 2px rgba(255,255,255,.25)}
-#dial-btn.stop:hover{box-shadow:0 6px 28px rgba(232,34,85,.7),inset 0 1px 2px rgba(255,255,255,.25)}
+#dial-btn:hover{transform:scale(1.08);box-shadow:0 6px 28px rgba(85,64,232,.7),inset 0 1px 2px rgba(var(--sf),.25)}
+#dial-btn.stop{background:radial-gradient(circle at 38% 32%,#f88,#e82255);box-shadow:0 4px 20px rgba(232,34,85,.5),inset 0 1px 2px rgba(var(--sf),.25)}
+#dial-btn.stop:hover{box-shadow:0 6px 28px rgba(232,34,85,.7),inset 0 1px 2px rgba(var(--sf),.25)}
 
 /* timer right side */
 .timer-right{flex:1;display:flex;flex-direction:column;gap:8px}
 .task-row{display:flex;gap:8px;align-items:center}
 #task-input{
-  flex:1;background:rgba(255,255,255,.52);border:1px solid rgba(90,60,160,.18);
+  flex:1;background:rgba(var(--sf),.52);border:1px solid rgba(var(--ln),.18);
   border-radius:10px;padding:7px 11px;color:var(--text);font-size:14px;font-family:inherit;
   outline:none;transition:border-color .15s,background .15s;
 }
-#task-input:focus{border-color:var(--accent2);background:rgba(255,255,255,.75)}
-#task-input::placeholder{color:rgba(20,10,55,.3)}
+#task-input:focus{border-color:var(--accent2);background:rgba(var(--sf),.75)}
+#task-input::placeholder{color:rgba(var(--ink),.3)}
 
 .timer-bottom{display:flex;justify-content:space-between;align-items:center}
 .stats-row{display:flex;gap:10px}
 .stat{
-  background:rgba(255,255,255,.5);border:1px solid rgba(90,60,160,.12);
+  background:rgba(var(--sf),.5);border:1px solid rgba(var(--ln),.12);
   border-radius:8px;padding:3px 10px;font-size:11px;color:var(--muted);
 }
 .stat b{color:var(--text);font-weight:600}
 .action-row{display:flex;gap:5px}
 .mini-btn{
-  background:rgba(255,255,255,.52);border:1px solid rgba(90,60,160,.18);
+  background:rgba(var(--sf),.52);border:1px solid rgba(var(--ln),.18);
   border-radius:8px;padding:5px 10px;color:var(--text);cursor:pointer;font-size:12px;
   font-family:inherit;transition:background .15s;white-space:nowrap;
 }
-.mini-btn:hover{background:rgba(255,255,255,.8)}
+.mini-btn:hover{background:rgba(var(--sf),.8)}
 
 /* ── LAUNCHER PANEL ──────────────────────────────────── */
 #launcher-panel{
@@ -116,26 +120,26 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 .launcher-header{padding:14px 18px 10px;flex-shrink:0}
 .search-row{display:flex;gap:8px;margin-bottom:10px}
 #search-input{
-  flex:1;background:rgba(255,255,255,.52);border:1px solid rgba(90,60,160,.18);
+  flex:1;background:rgba(var(--sf),.52);border:1px solid rgba(var(--ln),.18);
   border-radius:10px;padding:7px 12px;color:var(--text);font-size:13px;font-family:inherit;outline:none;
 }
-#search-input:focus{border-color:var(--accent2);background:rgba(255,255,255,.75)}
-#search-input::placeholder{color:rgba(20,10,55,.3)}
+#search-input:focus{border-color:var(--accent2);background:rgba(var(--sf),.75)}
+#search-input::placeholder{color:rgba(var(--ink),.3)}
 .add-btn{
-  background:rgba(124,95,200,.15);border:1px solid rgba(124,95,200,.3);
+  background:rgba(var(--ac),.15);border:1px solid rgba(var(--ac),.3);
   border-radius:10px;padding:7px 13px;color:var(--text);cursor:pointer;font-size:12px;
   font-family:inherit;transition:background .15s;white-space:nowrap;
 }
-.add-btn:hover{background:rgba(124,95,200,.28)}
+.add-btn:hover{background:rgba(var(--ac),.28)}
 
 .chips{display:flex;gap:5px;flex-wrap:wrap}
 .chip{
-  background:rgba(255,255,255,.42);border:1px solid rgba(90,60,160,.14);
+  background:rgba(var(--sf),.42);border:1px solid rgba(var(--ln),.14);
   border-radius:16px;padding:3px 11px;font-size:11px;color:var(--muted);
   cursor:pointer;transition:all .13s;
 }
 .chip:hover,.chip.on{
-  background:rgba(124,95,200,.2);border-color:rgba(124,95,200,.4);color:var(--text);
+  background:rgba(var(--ac),.2);border-color:rgba(var(--ac),.4);color:var(--text);
 }
 
 /* ── GRID ─────────────────────────────────────────────── */
@@ -144,7 +148,7 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 }
 #grid::-webkit-scrollbar{width:3px}
 #grid::-webkit-scrollbar-track{background:transparent}
-#grid::-webkit-scrollbar-thumb{background:rgba(90,60,160,.22);border-radius:2px}
+#grid::-webkit-scrollbar-thumb{background:rgba(var(--ln),.22);border-radius:2px}
 
 .sec-label{
   font-size:10px;color:var(--muted);letter-spacing:.5px;text-transform:uppercase;
@@ -163,15 +167,15 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 .tile{
   --tc:#e0f2fe;
   background:var(--tc);border-radius:var(--r-tile);
-  border:1px solid rgba(255,255,255,.65);
-  box-shadow:0 2px 10px rgba(80,50,150,.08);
+  border:1px solid rgba(var(--sf),.65);
+  box-shadow:0 2px 10px rgba(var(--sh2),.08);
   padding:11px 8px 9px;cursor:pointer;
   display:flex;flex-direction:column;align-items:center;gap:5px;
   transition:transform .15s,box-shadow .15s;position:relative;
   aspect-ratio:1;overflow:hidden;
 }
 .tile.fav{aspect-ratio:auto;padding:14px 10px 11px;min-height:96px}
-.tile:hover{transform:translateY(-2px) scale(1.04);box-shadow:0 6px 22px rgba(80,50,150,.15)}
+.tile:hover{transform:translateY(-2px) scale(1.04);box-shadow:0 6px 22px rgba(var(--sh2),.15)}
 .tile:active{transform:scale(.97)}
 
 .tile-icon{font-size:26px;line-height:1;flex-shrink:0;position:relative;z-index:1}
@@ -181,7 +185,7 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 
 .tile-name{
   font-size:10px;font-weight:700;text-align:center;
-  color:rgba(20,10,55,.75);line-height:1.25;
+  color:rgba(var(--ink),.75);line-height:1.25;
   max-width:100%;overflow:hidden;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
   position:relative;z-index:1;
@@ -190,7 +194,7 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 
 .tile-badge{
   position:absolute;top:4px;left:5px;font-size:8px;
-  background:rgba(90,60,160,.12);border-radius:4px;padding:1px 4px;color:rgba(20,10,55,.5);
+  background:rgba(var(--ln),.12);border-radius:4px;padding:1px 4px;color:rgba(var(--ink),.5);
 }
 .tile-star{
   position:absolute;top:3px;right:5px;font-size:11px;color:rgba(200,140,0,.85);
@@ -198,19 +202,19 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 .tile-menu{
   position:absolute;bottom:3px;right:4px;width:16px;height:16px;border-radius:50%;
   background:rgba(0,0,0,.08);display:none;align-items:center;justify-content:center;
-  font-size:9px;color:rgba(20,10,55,.45);cursor:pointer;z-index:2;
+  font-size:9px;color:rgba(var(--ink),.45);cursor:pointer;z-index:2;
 }
 .tile:hover .tile-menu{display:flex}
 
 /* ── DRAG & DROP (並べ替え) ────────────────────────────── */
 body.dragging, body.dragging *{cursor:grabbing !important}
-body.dragging .tile:hover{transform:none;box-shadow:0 2px 10px rgba(80,50,150,.08)}
+body.dragging .tile:hover{transform:none;box-shadow:0 2px 10px rgba(var(--sh2),.08)}
 body.dragging .tile-menu{display:none !important}
 .tile.drag-src{opacity:.3;transform:scale(.94) !important;box-shadow:none !important}
 #drag-ghost{
   position:fixed;left:0;top:0;z-index:960;pointer-events:none;margin:0;
   opacity:.94;transform-origin:center;overflow:visible;
-  box-shadow:0 14px 34px rgba(60,30,120,.28) !important;
+  box-shadow:0 14px 34px rgba(var(--sh),.28) !important;
   transition:none !important;
 }
 #drag-ghost .drag-hint{
@@ -220,102 +224,102 @@ body.dragging .tile-menu{display:none !important}
 }
 #drop-ind{
   position:fixed;z-index:955;pointer-events:none;width:4px;border-radius:2px;
-  background:var(--accent);box-shadow:0 0 0 3px rgba(124,95,200,.22);
+  background:var(--accent);box-shadow:0 0 0 3px rgba(var(--ac),.22);
   display:none;transition:left .08s,top .08s;
 }
 #drop-ind.on{display:block}
 .fav-grid,.main-grid{border-radius:12px;transition:background .15s,box-shadow .15s}
 .fav-grid.drop-sec,.main-grid.drop-sec,.drop-zone.drop-sec{
-  background:rgba(124,95,200,.1);box-shadow:0 0 0 2px rgba(124,95,200,.35);
+  background:rgba(var(--ac),.1);box-shadow:0 0 0 2px rgba(var(--ac),.35);
 }
 .drop-zone{
-  display:none;border:2px dashed rgba(124,95,200,.4);border-radius:12px;
+  display:none;border:2px dashed rgba(var(--ac),.4);border-radius:12px;
   padding:16px;text-align:center;font-size:12px;color:var(--muted);margin-bottom:8px;
 }
 body.dragging .drop-zone{display:block}
 .tile.flip{transition:transform .22s ease !important}
 .tile img{-webkit-user-drag:none;pointer-events:none}
 .reorder-hint{font-size:10px;color:var(--muted);margin:8px 0 0;opacity:.8}
-.ctx-sep{height:1px;background:rgba(90,60,160,.12);margin:4px 6px}
+.ctx-sep{height:1px;background:rgba(var(--ln),.12);margin:4px 6px}
 
 /* skeleton */
 .skel{
-  background:rgba(90,60,160,.07);border-radius:var(--r-tile);
+  background:rgba(var(--ln),.07);border-radius:var(--r-tile);
   aspect-ratio:1;animation:sk 1.4s infinite;
 }
 @keyframes sk{0%,100%{opacity:.4}50%{opacity:.7}}
 
 /* ── CONTEXT MENU ─────────────────────────────────────── */
 #ctx{
-  position:fixed;background:rgba(242,238,255,.97);
-  border:1px solid rgba(90,60,160,.18);border-radius:12px;padding:5px;
-  z-index:900;box-shadow:0 8px 32px rgba(60,30,120,.18);display:none;min-width:140px;
+  position:fixed;background:rgba(var(--menu),.97);
+  border:1px solid rgba(var(--ln),.18);border-radius:12px;padding:5px;
+  z-index:900;box-shadow:0 8px 32px rgba(var(--sh),.18);display:none;min-width:140px;
 }
 #ctx.on{display:block}
 .ctx-i{
   padding:7px 13px;border-radius:8px;cursor:pointer;font-size:12px;
-  color:rgba(20,10,55,.85);white-space:nowrap;
+  color:rgba(var(--ink),.85);white-space:nowrap;
 }
-.ctx-i:hover{background:rgba(90,60,160,.09)}
-.ctx-i.red{color:#c0392b}
+.ctx-i:hover{background:rgba(var(--ln),.09)}
+.ctx-i.red{color:var(--red)}
 
 /* ── DIALOGS ──────────────────────────────────────────── */
 .overlay{
-  position:fixed;inset:0;background:rgba(80,50,150,.22);
+  position:fixed;inset:0;background:rgba(var(--sh2),.22);
   backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;z-index:800;
 }
 .dlg{
-  background:rgba(244,240,255,.97);border:1px solid rgba(255,255,255,.9);
+  background:rgba(var(--dlg),.97);border:1px solid rgba(var(--sf),.9);
   border-radius:20px;padding:26px;min-width:340px;max-width:94vw;
-  box-shadow:0 20px 60px rgba(60,30,120,.2);
+  box-shadow:0 20px 60px rgba(var(--sh),.2);
 }
 .dlg h3{font-size:16px;margin-bottom:14px;color:var(--text)}
 .dlg input,.dlg textarea{
-  width:100%;background:rgba(255,255,255,.75);border:1px solid rgba(90,60,160,.18);
+  width:100%;background:rgba(var(--sf),.75);border:1px solid rgba(var(--ln),.18);
   border-radius:10px;padding:9px 11px;color:var(--text);font-size:13px;font-family:inherit;
   outline:none;margin-bottom:9px;
 }
 .dlg textarea{min-height:140px;resize:vertical}
 .dlg-btns{display:flex;gap:7px;justify-content:flex-end;margin-top:14px}
 .btn-p{
-  background:rgba(124,95,200,.85);border:none;border-radius:10px;
+  background:rgba(var(--ac),.85);border:none;border-radius:10px;
   padding:7px 18px;color:#fff;font-size:13px;cursor:pointer;font-family:inherit;
 }
 .btn-p:hover{background:#7c5fc8}
 .btn-c{
-  background:rgba(255,255,255,.65);border:1px solid rgba(90,60,160,.18);
+  background:rgba(var(--sf),.65);border:1px solid rgba(var(--ln),.18);
   border-radius:10px;padding:7px 18px;color:var(--text);font-size:13px;cursor:pointer;font-family:inherit;
 }
-.btn-c:hover{background:rgba(255,255,255,.88)}
+.btn-c:hover{background:rgba(var(--sf),.88)}
 
 table.rec{width:100%;border-collapse:collapse;font-size:12px}
 table.rec td.ops{white-space:nowrap;text-align:right}
 table.rec td.ops button{background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:6px}
-table.rec td.ops button:hover{background:rgba(90,60,160,.1)}
+table.rec td.ops button:hover{background:rgba(var(--ln),.1)}
 table.rec tr.running td{background:rgba(254,243,199,.7)}
 .bar-row{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:4px}
 .bar-name{flex:0 0 32%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.bar-track{flex:1;height:9px;background:rgba(90,60,160,.08);border-radius:5px;overflow:hidden}
+.bar-track{flex:1;height:9px;background:rgba(var(--ln),.08);border-radius:5px;overflow:hidden}
 .bar-fill{height:100%;background:linear-gradient(90deg,#9b7fe8,#7c5fc8);border-radius:5px}
 .bar-min{flex:0 0 48px;text-align:right;color:var(--muted)}
 #rec-bars{margin-bottom:10px}
-.hid-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(90,60,160,.06)}
+.hid-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(var(--ln),.06)}
 .hid-row button{font-size:11px;padding:2px 8px}
 #loading-msg{position:absolute;top:60%;width:100%;text-align:center;font-size:12px;color:var(--muted)}
 .mini-btn:disabled{opacity:.55;cursor:wait}
 table.rec th{
   color:var(--muted);font-size:10px;letter-spacing:.3px;
-  border-bottom:1px solid rgba(90,60,160,.12);padding:3px 5px;text-align:left;font-weight:400;
+  border-bottom:1px solid rgba(var(--ln),.12);padding:3px 5px;text-align:left;font-weight:400;
 }
-table.rec td{padding:5px 5px;border-bottom:1px solid rgba(90,60,160,.06);color:rgba(20,10,55,.72)}
+table.rec td{padding:5px 5px;border-bottom:1px solid rgba(var(--ln),.06);color:rgba(var(--ink),.72)}
 table.rec td.hl{color:var(--text);font-weight:600}
 
 /* ── TOAST ────────────────────────────────────────────── */
 #toast{
   position:fixed;bottom:16px;right:16px;
-  background:rgba(244,240,255,.97);border:1px solid rgba(90,60,160,.18);
+  background:rgba(var(--dlg),.97);border:1px solid rgba(var(--ln),.18);
   border-radius:10px;padding:8px 14px;font-size:12px;color:var(--text);
-  box-shadow:0 4px 20px rgba(60,30,120,.15);
+  box-shadow:0 4px 20px rgba(var(--sh),.15);
   opacity:0;pointer-events:none;transition:opacity .25s;z-index:950;
 }
 #toast.on{opacity:1}
@@ -326,15 +330,39 @@ table.rec td.hl{color:var(--text);font-weight:600}
   display:flex;align-items:center;justify-content:center;z-index:999;
 }
 .spinner{
-  width:36px;height:36px;border:3px solid rgba(124,95,200,.3);
+  width:36px;height:36px;border:3px solid rgba(var(--ac),.3);
   border-top-color:var(--accent);border-radius:50%;
   animation:spin .8s linear infinite;
 }
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── 着せ替え ─────────────────────────────────────────── */
+#scene{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+#status-row{
+  display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+  font-size:10px;color:var(--muted);padding:0 6px 2px;flex-shrink:0;
+}
+#theme-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hotkey-footer{margin-left:auto;text-align:right;white-space:nowrap}
+.et{display:none}                       /* 絵文字を出さない着せ替えで、代わりに出す文字 */
+#theme-dlg .dlg{width:90vw;max-width:560px;max-height:94vh;overflow-y:auto}
+.th-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.th-card{
+  background:rgba(var(--sf),.5);border:2px solid rgba(var(--ln),.16);border-radius:12px;
+  padding:7px;cursor:pointer;font-family:inherit;color:var(--text);text-align:left;
+}
+.th-card:hover{border-color:rgba(var(--ac),.5)}
+.th-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.th-card.on{border-color:var(--accent)}
+.th-card svg{display:block;width:100%;height:auto;border-radius:7px}
+.th-name{font-size:13px;font-weight:700;margin:6px 3px 1px}
+.th-desc{font-size:11px;color:var(--muted);margin:0 3px 2px}
+@media (prefers-reduced-motion:reduce){ #scene, #scene *{animation:none !important} }
 </style>
 </head>
 <body>
 
+<div id="scene" aria-hidden="true"></div>
 <div id="loading"><div class="spinner"></div><div id="loading-msg"></div></div>
 
 <div id="app" style="display:none">
@@ -362,16 +390,17 @@ table.rec td.hl{color:var(--text);font-weight:600}
           <div class="stat">今日合計 <b id="total-min">0分</b></div>
         </div>
         <div class="action-row">
-          <button class="mini-btn" onclick="showRecords()">📋 記録</button>
-          <button class="mini-btn" id="nip-btn" onclick="makeNippo()">📝 日報</button>
-          <button class="mini-btn" onclick="showSettings()" title="設定">⚙️</button>
+          <button class="mini-btn" onclick="showRecords()"><span class="ei">📋</span> 記録</button>
+          <button class="mini-btn" id="nip-btn" onclick="makeNippo()"><span class="ei">📝</span> 日報</button>
+          <button class="mini-btn" id="theme-btn" onclick="showThemes()" title="着せ替え"><span class="ei">🎨</span><span class="et">着せ替え</span></button>
+          <button class="mini-btn" onclick="showSettings()" title="設定"><span class="ei">⚙️</span><span class="et">設定</span></button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- ── Hotkey footer ── -->
-  <div id="hotkey-footer" style="text-align:right;font-size:10px;color:var(--muted);padding:0 6px 2px;flex-shrink:0"></div>
+  <div id="status-row"><div id="theme-status"></div><div id="hotkey-footer"></div></div>
 
   <!-- ── Launcher Panel ── -->
   <div id="launcher-panel">
@@ -396,10 +425,10 @@ table.rec td.hl{color:var(--text);font-weight:600}
 
 <!-- Context menu -->
 <div id="ctx">
-  <div class="ctx-i" onclick="cOpen()">🚀 開く</div>
+  <div class="ctx-i" onclick="cOpen()"><span class="ei">🚀</span> 開く</div>
   <div class="ctx-i" onclick="cFav()">★ お気に入り切り替え</div>
-  <div class="ctx-i" onclick="cRename()">✏ 名前を変える</div>
-  <div class="ctx-i" onclick="cKind()">🏷 種類を変える</div>
+  <div class="ctx-i" onclick="cRename()"><span class="ei">✏</span> 名前を変える</div>
+  <div class="ctx-i" onclick="cKind()"><span class="ei">🏷</span> 種類を変える</div>
   <div class="ctx-sep"></div>
   <div class="ctx-i" onclick="cMove('left')">◀ 左へ</div>
   <div class="ctx-i" onclick="cMove('right')">▶ 右へ</div>
@@ -423,7 +452,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
     </div>
     <div style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)">
       種類
-      <select id="add-kind" style="flex:1;background:rgba(255,255,255,.75);border:1px solid rgba(90,60,160,.18);border-radius:10px;padding:7px 9px;color:var(--text);font-size:13px;font-family:inherit;outline:none">
+      <select id="add-kind" style="flex:1;background:rgba(var(--sf),.75);border:1px solid rgba(var(--ln),.18);border-radius:10px;padding:7px 9px;color:var(--text);font-size:13px;font-family:inherit;outline:none">
         <option value="">自動（URLは Webページ）</option>
         <option value="app">アプリ（Webアプリもこちら）</option>
         <option value="web">Webページ</option>
@@ -441,7 +470,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Kind dialog（種類を変える） -->
 <div class="overlay" id="kind-dlg" style="display:none" onclick="if(event.target===this)closeKind()">
   <div class="dlg" style="max-width:380px;width:90vw">
-    <h3>🏷 種類を変える</h3>
+    <h3><span class="ei">🏷</span> 種類を変える</h3>
     <p id="kind-name" style="font-size:12px;color:var(--muted);margin-bottom:12px;word-break:break-all"></p>
     <div id="kind-btns" style="display:grid;grid-template-columns:1fr 1fr;gap:7px"></div>
     <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">
@@ -457,7 +486,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Records dialog -->
 <div class="overlay" id="rec-dlg" style="display:none" onclick="if(event.target===this)closeRec()">
   <div class="dlg" style="max-width:580px;width:90vw">
-    <h3>📋 本日の作業記録 <span id="rec-total" style="font-size:12px;color:var(--muted);font-weight:400"></span></h3>
+    <h3><span class="ei">📋</span> 本日の作業記録<span id="rec-total" style="font-size:12px;color:var(--muted);font-weight:400"></span></h3>
     <div id="rec-bars"></div>
     <div id="rec-body" style="max-height:280px;overflow-y:auto;margin-bottom:4px"></div>
     <div class="dlg-btns">
@@ -469,12 +498,12 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Nippo dialog -->
 <div class="overlay" id="nip-dlg" style="display:none" onclick="if(event.target===this)closeNip()">
   <div class="dlg" style="max-width:580px;width:90vw">
-    <h3>📝 日報</h3>
+    <h3><span class="ei">📝</span> 日報</h3>
     <p id="nip-info" style="font-size:11px;color:var(--muted);margin-bottom:8px;word-break:break-all"></p>
     <textarea id="nip-body" readonly></textarea>
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeNip()">閉じる</button>
-      <button class="btn-p" onclick="copyNip()">📋 コピー</button>
+      <button class="btn-p" onclick="copyNip()"><span class="ei">📋</span> コピー</button>
     </div>
   </div>
 </div>
@@ -482,8 +511,8 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Unfinished dialog -->
 <div class="overlay" id="uf-dlg" style="display:none">
   <div class="dlg">
-    <h3>⚠️ 前回の未完了記録</h3>
-    <p id="uf-desc" style="color:rgba(20,10,55,.65);font-size:13px;margin-bottom:14px"></p>
+    <h3><span class="ei">⚠️</span> 前回の未完了記録</h3>
+    <p id="uf-desc" style="color:rgba(var(--ink),.65);font-size:13px;margin-bottom:14px"></p>
     <div class="dlg-btns">
       <button class="btn-c" onclick="handleUF('delete')">記録を消す</button>
       <button class="btn-c" onclick="handleUF('keep')">そのまま残す</button>
@@ -495,7 +524,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Settings dialog -->
 <div class="overlay" id="settings-dlg" style="display:none" onclick="if(event.target===this)closeSettings()">
   <div class="dlg" style="max-width:420px;width:90vw">
-    <h3>⚙️ 設定</h3>
+    <h3><span class="ei">⚙️</span> 設定</h3>
 
     <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">ホットキー</label>
     <input id="hotkey-input" type="text" placeholder="例: &lt;ctrl&gt;+&lt;shift&gt;+&lt;space&gt;">
@@ -507,23 +536,23 @@ table.rec td.hl{color:var(--text);font-weight:600}
       Windowsの起動時に自動で開く
     </label>
 
-    <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px">
+    <div style="border-top:1px solid rgba(var(--ln),.1);padding-top:14px">
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px">ショートカット</div>
       <button class="mini-btn" onclick="createStartMenuShortcut()" style="font-size:12px;width:100%;justify-content:center;display:flex">
-        📌 スタートメニューにショートカットを作成
+        <span class="ei">📌</span> スタートメニューにショートカットを作成
       </button>
       <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">
         作成後、スタートメニューを開いて右クリック → 「タスクバーにピン留め」
       </div>
     </div>
 
-    <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px;margin-top:14px">
+    <div style="border-top:1px solid rgba(var(--ln),.1);padding-top:14px;margin-top:14px">
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px">外したデスクトップのアイテム <span id="hidden-count"></span></div>
       <div id="hidden-list" style="max-height:120px;overflow-y:auto;font-size:12px"></div>
     </div>
 
-    <div style="border-top:1px solid rgba(90,60,160,.1);padding-top:14px;margin-top:14px">
-      <button class="mini-btn" id="quit-btn" onclick="quitApp()" style="font-size:12px;width:100%;justify-content:center;display:flex;color:#c0392b">
+    <div style="border-top:1px solid rgba(var(--ln),.1);padding-top:14px;margin-top:14px">
+      <button class="mini-btn" id="quit-btn" onclick="quitApp()" style="font-size:12px;width:100%;justify-content:center;display:flex;color:var(--red)">
         ⏻ ランチャーを終了する
       </button>
       <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">
@@ -538,10 +567,21 @@ table.rec td.hl{color:var(--text);font-weight:600}
   </div>
 </div>
 
+<!-- Theme dialog（着せ替え） -->
+<div class="overlay" id="theme-dlg" style="display:none" onclick="if(event.target===this)closeThemes()">
+  <div class="dlg">
+    <h3><span class="ei">🎨</span> 着せ替え</h3>
+    <div class="th-grid" id="th-grid"></div>
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closeThemes()">閉じる</button>
+    </div>
+  </div>
+</div>
+
 <!-- Rename dialog -->
 <div class="overlay" id="ren-dlg" style="display:none" onclick="if(event.target===this)closeRename()">
   <div class="dlg">
-    <h3>✏ 名前を変える</h3>
+    <h3><span class="ei">✏</span> 名前を変える</h3>
     <p style="font-size:11px;color:var(--muted);margin-bottom:8px">ランチャーでの表示名だけが変わります（ファイル名はそのまま）。空にすると元の名前に戻ります。</p>
     <input id="ren-input" type="text" onkeydown="if(event.key==='Enter')confirmRename()">
     <div class="dlg-btns">
@@ -554,7 +594,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <!-- Record edit dialog -->
 <div class="overlay" id="red-dlg" style="display:none" onclick="if(event.target===this)closeRecEdit()">
   <div class="dlg">
-    <h3>✏ 記録を直す</h3>
+    <h3><span class="ei">✏</span> 記録を直す</h3>
     <p id="red-time" style="font-size:12px;color:var(--muted);margin-bottom:8px"></p>
     <input id="red-task" type="text" placeholder="タスク名">
     <input id="red-memo" type="text" placeholder="メモ">
@@ -569,7 +609,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <div class="overlay" id="cf-dlg" style="display:none;z-index:400">
   <div class="dlg">
     <h3 id="cf-title">確認</h3>
-    <p id="cf-msg" style="color:rgba(20,10,55,.65);font-size:13px;margin-bottom:6px;white-space:pre-wrap"></p>
+    <p id="cf-msg" style="color:rgba(var(--ink),.65);font-size:13px;margin-bottom:6px;white-space:pre-wrap"></p>
     <div class="dlg-btns">
       <button class="btn-c" id="cf-no" onclick="cfAnswer(false)">やめる</button>
       <button class="btn-p" id="cf-yes" onclick="cfAnswer(true)">はい</button>
@@ -578,6 +618,9 @@ table.rec td.hl{color:var(--text);font-weight:600}
 </div>
 
 <div id="toast"></div>
+
+<!-- 着せ替えの部品。main.py の _page_html が、ここに ui/themes/*.html を差し込む -->
+<!--THEMES-->
 
 <script>
 // ═══════════════════════════════════════════════════════════
@@ -671,11 +714,13 @@ async function initApp(){
     tm.prep = Math.round(performance.now()-t0);
     await loadItems();
     tm.items = Math.round(performance.now()-t0);
-    updateHotkeyFooter(JSON.parse(await api().get_settings()));
+    const st = JSON.parse(await api().get_settings());
+    updateHotkeyFooter(st);
+    if(st.theme) applyTheme(st.theme);
     await pollTimer();
   } catch(err) {
     document.getElementById('grid').innerHTML =
-      `<div style="padding:20px;color:#c0392b;font-size:13px">初期化エラー: ${esc(String(err.message||err))}</div>`;
+      `<div style="padding:20px;color:var(--red);font-size:13px">初期化エラー: ${esc(String(err.message||err))}</div>`;
     tm.error = String(err.message||err);
   }
   document.getElementById('loading').style.display='none';
@@ -771,7 +816,7 @@ function rerender(){
     html += `<div class="drop-zone" data-sec="main">ここに落とすと お気に入り から外れます</div>`;
   }
   if(!list.length){
-    html='<div style="text-align:center;padding:36px;color:rgba(20,10,55,.35);font-size:13px">アイテムが見つかりません</div>';
+    html='<div style="text-align:center;padding:36px;color:rgba(var(--ink),.35);font-size:13px">アイテムが見つかりません</div>';
   } else if(isNarrowed()){
     html += '<div class="reorder-hint">絞り込み中に並べ替えると、表示中のカードどうしの順番だけが変わります（隠れているカードの順番はそのまま）</div>';
   }
@@ -794,7 +839,7 @@ function tileHtml(it, idx, fav){
   // Webアプリ（URL で種類がアプリ）には小さく「Web」と出して、パソコンのアプリと見分ける
   const bText = it.badge || (isUrl(it.path) && kindOf(it)==='app' ? 'Web' : '');
   const badge = bText ? `<div class="tile-badge">${esc(bText)}</div>` : '';
-  return `<div class="tile${fav?' fav':''}" data-p="${ep2}"
+  return `<div class="tile${fav?' fav':''}" data-p="${ep2}" data-v="${strHash(it.path||'')%8}"
     style="--tc:${color}"
     onclick="tileClick(this)"
     onpointerdown="dragDown(event,this)"
@@ -1220,6 +1265,7 @@ async function pollTimer(){
     document.getElementById('timer-display').textContent=fmtS(s.elapsed);
     document.getElementById('timer-task-name').textContent=s.running?s.task:'—';
     document.getElementById('total-min').textContent=s.total+'分';
+    themeTick(s);
   }catch(e){}
 }
 
@@ -1245,7 +1291,7 @@ async function showRecords(){
      <div class="bar-min">${m}分</div></div>`).join('') : '';
   let html='';
   if(!recRows.length){
-    html='<p style="color:rgba(20,10,55,.35);font-size:12px;padding:12px 0">記録がありません</p>';
+    html='<p style="color:rgba(var(--ink),.35);font-size:12px;padding:12px 0">記録がありません</p>';
   } else {
     html='<table class="rec"><tr><th>開始</th><th>終了</th><th>分</th><th>タスク</th><th>メモ</th><th></th></tr>';
     recRows.forEach((r,i)=>{
@@ -1301,13 +1347,13 @@ async function makeNippo(overwrite){
     r=JSON.parse(await api().start_nippo(true));
   }
   if(!r.ok){ toast('⚠ '+(r.error||'日報を作れませんでした')); return; }
-  b.disabled=true; b.textContent='⏳ 作成中…';
+  b.disabled=true; b.innerHTML='<span class="ei">⏳</span> 作成中…';
   toast('📝 日報を作成中…（1〜2分かかることがあります）');
   const poll=async()=>{
     let st;
     try{ st=JSON.parse(await api().get_nippo_status()); }catch(e){ st={state:'running'}; }
     if(st.state==='running'){ setTimeout(poll, 1000); return; }
-    b.disabled=false; b.textContent='📝 日報';
+    b.disabled=false; b.innerHTML='<span class="ei">📝</span> 日報';
     if(st.state==='error'){ toast('⚠ 日報を作れませんでした: '+(st.error||'')); return; }
     document.getElementById('nip-body').value=st.text||'';
     document.getElementById('nip-info').textContent =
@@ -1389,11 +1435,11 @@ function updateHotkeyStatus(s) {
   if (s.hotkey_error) {
     el.textContent = '⚠ 登録失敗: ' + s.hotkey_error;
     el.style.background = 'rgba(192,57,43,.1)';
-    el.style.color = '#c0392b';
+    el.style.color = 'var(--red)';
   } else if (s.hotkey_active) {
     el.textContent = '✓ 有効: ' + s.hotkey_active;
     el.style.background = 'rgba(39,174,96,.1)';
-    el.style.color = '#27ae60';
+    el.style.color = 'var(--ok)';
   } else {
     el.textContent = '読み込み中…';
     el.style.background = 'transparent';
@@ -1406,7 +1452,7 @@ function updateHotkeyFooter(s) {
   if (!el) return;
   if (s.hotkey_error) {
     el.textContent = 'ホットキー: ❌ 登録失敗 — ⚙️設定から変更できます';
-    el.style.color = '#c0392b';
+    el.style.color = 'var(--red)';
   } else if (s.hotkey_active) {
     el.textContent = 'ホットキー: ' + s.hotkey_active;
     el.style.color = 'var(--muted)';
@@ -1451,6 +1497,67 @@ async function quitApp() {
   try { await api().quit_app(); } catch(e) {}
 }
 
+// ═══════════════════════════════════════════════════════════
+//  着せ替え
+//   部品は ui/themes/（名前）.html（CSS と、名前・絵などの小さな JS）。main.py がこの script の
+//   手前の目印に差し込み、html に data-theme="名前" も付けてから開くので、起動のとき標準の色がちらつかない。
+//   部品が無い・読めないときは、その着せ替えが選べないだけで、標準の見た目で動く。
+// ═══════════════════════════════════════════════════════════
+const THEMES = {
+  standard: {
+    name:'スタンダード', desc:'いつものやさしい紫',
+    preview:`<svg viewBox="0 0 160 84"><defs><linearGradient id="th-s" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ede0ff"/><stop offset="1" stop-color="#b8a5e8"/></linearGradient></defs>
+      <rect width="160" height="84" fill="url(#th-s)"/><rect x="8" y="8" width="144" height="22" rx="6" fill="#fff" opacity=".7"/><circle cx="58" cy="19" r="7" fill="#6a55ea"/>
+      <rect x="16" y="15" width="26" height="8" rx="2" fill="#3a2b6b" opacity=".55"/><rect x="74" y="13" width="70" height="5" rx="2.5" fill="#fff"/>
+      <rect x="8" y="35" width="144" height="42" rx="6" fill="#fff" opacity=".7"/><rect x="15" y="42" width="20" height="20" rx="5" fill="#c8f5e8"/><rect x="40" y="42" width="20" height="20" rx="5" fill="#fce7f3"/><rect x="65" y="42" width="20" height="20" rx="5" fill="#e0f2fe"/><rect x="90" y="42" width="20" height="20" rx="5" fill="#ffedd5"/><rect x="115" y="42" width="20" height="20" rx="5" fill="#ede9fe"/></svg>`,
+  },
+  ...(window.LauncherThemes||{}),
+};
+let theme = null, lastTimer = {running:false, elapsed:0, total:0, task:''};
+
+function applyTheme(name){
+  if(!THEMES[name]) name='standard';
+  if(name===theme) return;
+  theme = name;
+  document.documentElement.dataset.theme = name;
+  document.getElementById('scene').innerHTML = THEMES[name].scene || '';
+  themeTick(lastTimer);
+}
+
+// 1 秒ごと（pollTimer のあと）に呼ぶ。着せ替えの CSS が時刻とタイマーに合わせて動けるように印を付け、
+// 着せ替えごとのひとこと（時計・カウントダウンなど）を左下の小さな欄に出す。
+function themeTick(s){
+  lastTimer = s;
+  const root=document.documentElement, now=new Date(), h=now.getHours();
+  root.dataset.tod = h>=5&&h<10 ? 'morning' : h>=10&&h<16 ? 'day' : h>=16&&h<19 ? 'evening' : 'night';
+  root.classList.toggle('timer-on', !!s.running);
+  root.style.setProperty('--el', s.elapsed||0);
+  let txt='';
+  try{ const f=THEMES[theme] && THEMES[theme].status; if(f) txt=f(now, s)||''; }catch(e){}
+  const el=document.getElementById('theme-status');
+  if(el.textContent!==txt) el.textContent=txt;
+}
+
+function showThemes(){
+  document.getElementById('th-grid').innerHTML = Object.entries(THEMES).map(([k,t])=>
+    `<button class="th-card${k===theme?' on':''}" data-t="${k}" aria-pressed="${k===theme}" onclick="pickTheme('${k}')">
+      ${t.preview||''}<div class="th-name">${esc(t.name)}${k===theme?' ✓':''}</div><div class="th-desc">${esc(t.desc||'')}</div></button>`).join('');
+  show('theme-dlg');
+}
+function closeThemes(){ hide('theme-dlg'); }
+async function pickTheme(k){
+  const before = theme;
+  if(k===before) return;
+  applyTheme(k); showThemes();
+  try{
+    const r=JSON.parse(await api().set_theme(k));
+    if(r.ok) return;
+    toast('⚠ '+(r.error||'着せ替えを保存できませんでした'));
+  }catch(e){ toast('⚠ 着せ替えを保存できませんでした'); }
+  applyTheme(before); showThemes();     // 保存できなかったら元に戻す
+}
+
+applyTheme(document.documentElement.dataset.theme || 'standard');
 bootWhenReady();
 </script>
 </body>

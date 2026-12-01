@@ -30,6 +30,7 @@ SETTINGS       = DATA_DIR / "settings.json"
 APP_LOG        = DATA_DIR / "launcher.log"
 PID_FILE       = DATA_DIR / "instance.pid"
 UI_HTML        = APP_DIR / "ui" / "index.html"
+THEMES_DIR     = APP_DIR / "ui" / "themes"
 ICO_PATH       = APP_DIR / "launcher.ico"
 CLAUDE         = Path(r"C:\Users\hirom\.local\bin\claude.exe")
 DESKTOP        = Path(r"C:\Users\hirom\OneDrive\Desktop")
@@ -141,8 +142,12 @@ def _is_local_path(path: str) -> bool:
 #    kinds          : 持ち主が決めた種類 {パス: app/web/dir/file}
 #    labels         : デスクトップのアイテムの表示名の変更 {パス: 名前}
 #    recent_tasks / hotkey / startup
+#    theme          : 着せ替え（THEMES のどれか。無ければ standard）
 KINDS     = ("app", "web", "dir", "file")
 _APP_EXTS = {".exe", ".lnk", ".bat", ".cmd"}
+# 着せ替え: 名前 → 起動した瞬間のウィンドウの地の色（画面が出るまでのちらつき防止）。
+# standard 以外は ui/themes/<名前>.html が部品（CSS と、名前・絵などの小さな JS）。
+THEMES    = {"standard": "#d8c8f5", "cockpit": "#1c2226", "xmas": "#10283e", "edo": "#1f3a5a"}
 
 def _default_settings() -> dict:
     return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": [],
@@ -227,6 +232,8 @@ def _normalize_settings(d: dict) -> dict:
     if not isinstance(out.get("hotkey"), str) or not out["hotkey"].strip():
         out.pop("hotkey", None)
     out["startup"] = bool(out.get("startup", False))
+    if not isinstance(out.get("theme"), str) or out["theme"] not in THEMES:
+        out.pop("theme", None)
     return out
 
 def _load_settings() -> dict:
@@ -257,6 +264,26 @@ def _save_settings(d: dict):
     tmp = SETTINGS.with_name(SETTINGS.name + ".tmp")
     tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, SETTINGS)
+
+
+# ── 画面の HTML（着せ替えの部品を差し込む） ─────────────────────────────────────
+def _page_html(theme: str | None = None) -> tuple:
+    """ui/index.html に ui/themes/*.html を差し込み、選んだ着せ替えの印を付けて返す。
+    (HTML, 実際に使う着せ替えの名前) を返す。部品が読めない着せ替えは飛ばすだけで、
+    ランチャーは標準の見た目で動く。"""
+    parts, loaded = [], {"standard"}
+    for name in THEMES:
+        if name == "standard":
+            continue
+        try:
+            parts.append((THEMES_DIR / f"{name}.html").read_text(encoding="utf-8"))
+            loaded.add(name)
+        except Exception as e:
+            _log(f"theme {name} could not be read: {e}")
+    if theme not in loaded:
+        theme = "standard"
+    html = UI_HTML.read_text(encoding="utf-8").replace("<!--THEMES-->", "\n".join(parts), 1)
+    return html.replace('<html lang="ja">', f'<html lang="ja" data-theme="{theme}">', 1), theme
 
 
 # ── カードの並び順・種類 ────────────────────────────────────────────────────────
@@ -1436,7 +1463,17 @@ class LauncherAPI:
             "startup":        self._settings.get("startup", False),
             "startup_exists": (STARTUP_DIR / LNK_NAME).exists(),
             "hidden_count":   len(self._settings["hidden_desktop"]),
+            "theme":          self._settings.get("theme", "standard"),
         })
+
+    def set_theme(self, theme):
+        """着せ替えを保存する（画面はもう切り替わっている。次の起動からもこの見た目）。"""
+        if not isinstance(theme, str) or theme not in THEMES:
+            return _err(f"知らない着せ替えです: {theme}")
+        with self._lock:
+            self._settings["theme"] = theme
+            e = self._save()
+        return _err(e) if e else _j({"ok": True, "theme": theme})
 
     def save_hotkey(self, hotkey):
         hotkey = (hotkey or "").strip() if isinstance(hotkey, str) else ""
@@ -1556,12 +1593,13 @@ def main():
 
     import webview
     _stage("webview imported")
+    html, theme = _page_html(api._settings.get("theme"))
     window = webview.create_window(
         title="デスクトップランチャー",
-        html=UI_HTML.read_text(encoding="utf-8"),
+        html=html,
         js_api=api,
         width=960, height=720, min_size=(720, 500),
-        background_color="#d8c8f5",
+        background_color=THEMES[theme],
         easy_drag=False,
     )
     api._window = window

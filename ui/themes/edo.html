@@ -1,0 +1,271 @@
+<!-- 着せ替え: 江戸の和柄（藍と生成り、千代紙のカード）。main.py の _page_html が ui/index.html に差し込む。
+     色は index.html の :root の変数を上書きし、足りないところだけ個別に書く。
+     和柄・富士・紙の地は、下の JS が SVG を組み立てて CSS の変数に入れる。 -->
+<style>
+html[data-theme="edo"]{
+  --ink:43,38,34; --ac:31,58,90; --ln:43,38,34; --sf:255,252,244;
+  --sh:8,16,28; --sh2:8,16,28; --dlg:243,234,215; --menu:247,240,225;
+  --red:#b3261a; --ok:#3d7a3d;
+  --glass:#f3ead7; --glass-b:#2b2622; --glass-s:3px 4px 0 rgba(8,16,28,.35);
+  --r-panel:4px; --r-tile:3px;
+  --accent:#1f3a5a; --accent2:#cf3a24;
+  --text:#2b2622; --muted:rgba(43,38,34,.7);
+  --ai:#1f3a5a; --shu:#cf3a24; --kinari:#f3ead7; --shiro:#f8f2e4; --sumi:#2b2622;
+  --min:"Yu Mincho","游明朝","YuMincho","HG明朝E","MS PMincho",serif;
+}
+html[data-theme="edo"] body{
+  font-family:var(--min);font-weight:600;
+  background:#1f3a5a var(--ed-nami) 0 0/56px 28px;
+}
+html[data-theme="edo"] body::before,
+html[data-theme="edo"] body::after{display:none}
+html[data-theme="edo"] .ei{display:none}
+html[data-theme="edo"] .et{display:inline}
+html[data-theme="edo"] #status-row{--muted:rgba(243,234,215,.85);--red:#ffab9c;letter-spacing:.14em}
+html[data-theme="edo"] #theme-status{font-size:11px}
+
+/* ── パネル（生成りの紙に、子持ち罫の枠） ── */
+html[data-theme="edo"] #timer-panel,
+html[data-theme="edo"] #launcher-panel{
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+  background:var(--ed-paper),#f3ead7;border:1.5px solid #2b2622;
+  box-shadow:inset 0 0 0 3px #f3ead7,inset 0 0 0 4px rgba(43,38,34,.4),3px 4px 0 rgba(8,16,28,.35);
+}
+/* タイマーの左に、富士と日（夜は月）。上から開始の落款を押す */
+html[data-theme="edo"] #timer-panel{
+  background:var(--ed-sun) 26px 15px/26px 26px no-repeat,
+             var(--ed-fuji) 44px bottom/252px 96px no-repeat,
+             var(--ed-paper),#f3ead7;
+}
+html[data-theme="edo"][data-tod="evening"] #timer-panel{background-position:26px 38px,44px bottom,0 0,0 0}
+html[data-theme="edo"][data-tod="night"]{--ed-sun:var(--ed-moon)}
+
+/* ── タイマー ── */
+html[data-theme="edo"] #timer-display{
+  font-family:var(--min);font-weight:600;font-size:50px;letter-spacing:0;color:#5f564d;
+  text-shadow:0 0 6px #f3ead7,0 0 6px #f3ead7;        /* 富士に重なっても読めるように、紙の色でふちどる */
+}
+html[data-theme="edo"].timer-on #timer-display{color:#2b2622}
+html[data-theme="edo"] #timer-task-name{color:#1f3a5a}
+/* 開始/停止 = 落款（朱の「始」、動いている間は藍の「止」） */
+html[data-theme="edo"] #dial-btn{
+  width:58px;height:58px;border-radius:9px;font-size:0;background:#cf3a24;transform:rotate(-3deg);
+  box-shadow:1px 2px 0 rgba(8,16,28,.25);
+}
+html[data-theme="edo"] #dial-btn::before{inset:4px;border-radius:5px;border:1.5px solid rgba(255,252,244,.9)}
+html[data-theme="edo"] #dial-btn::after{
+  content:"始";font:600 29px/1 var(--min);color:#fffcf4;
+}
+html[data-theme="edo"] #dial-btn:hover{transform:rotate(-3deg) scale(1.06);box-shadow:2px 3px 0 rgba(8,16,28,.3)}
+html[data-theme="edo"] #dial-btn:active{transform:rotate(-3deg) scale(.96)}
+html[data-theme="edo"] #dial-btn.stop{background:#1f3a5a;box-shadow:1px 2px 0 rgba(8,16,28,.25)}
+html[data-theme="edo"] #dial-btn.stop:hover{box-shadow:2px 3px 0 rgba(8,16,28,.3)}
+html[data-theme="edo"] #dial-btn.stop::after{content:"止"}
+html[data-theme="edo"] #dial-btn:focus-visible{outline:2px solid #1f3a5a;outline-offset:3px}
+
+/* ── 入力欄・ボタン ── */
+html[data-theme="edo"] #task-input,
+html[data-theme="edo"] #memo-input,
+html[data-theme="edo"] #search-input,
+html[data-theme="edo"] .dlg input:not([type=checkbox]),
+html[data-theme="edo"] .dlg textarea,
+html[data-theme="edo"] .dlg select{
+  background:rgba(255,252,244,.72);border:1px solid rgba(43,38,34,.42);border-radius:2px;
+  color:#2b2622;font-family:var(--min);font-weight:600;
+}
+html[data-theme="edo"] #memo-input{flex:1;padding:6px 11px;font-size:12px;outline:none}
+html[data-theme="edo"] #task-input:focus,
+html[data-theme="edo"] #memo-input:focus,
+html[data-theme="edo"] #search-input:focus,
+html[data-theme="edo"] .dlg input:not([type=checkbox]):focus,
+html[data-theme="edo"] .dlg textarea:focus,
+html[data-theme="edo"] .dlg select:focus{
+  background:#fffcf4;border-color:#cf3a24;box-shadow:0 0 0 2px rgba(207,58,36,.16);
+}
+html[data-theme="edo"] #task-input::placeholder,
+html[data-theme="edo"] #memo-input::placeholder,
+html[data-theme="edo"] #search-input::placeholder,
+html[data-theme="edo"] .dlg input::placeholder{color:rgba(43,38,34,.45);font-weight:400}
+html[data-theme="edo"] .stat{
+  background:none;border:none;border-bottom:1px solid rgba(43,38,34,.4);border-radius:0;padding:3px 4px;
+  letter-spacing:.08em;
+}
+html[data-theme="edo"] .stat b{color:#1f3a5a;margin-left:4px}
+html[data-theme="edo"] .mini-btn,
+html[data-theme="edo"] .add-btn,
+html[data-theme="edo"] .btn-c{
+  background:#f8f2e4;border:1px solid rgba(43,38,34,.55);border-radius:2px;color:#2b2622;
+  font-family:var(--min);font-weight:600;letter-spacing:.1em;box-shadow:1px 2px 0 rgba(43,38,34,.22);
+}
+html[data-theme="edo"] .mini-btn:hover,
+html[data-theme="edo"] .add-btn:hover,
+html[data-theme="edo"] .btn-c:hover{background:#1f3a5a;border-color:#1f3a5a;color:#f3ead7}
+html[data-theme="edo"] .btn-p{
+  background:#1f3a5a;border:1px solid #1f3a5a;border-radius:2px;color:#f8f2e4;
+  font-family:var(--min);font-weight:600;letter-spacing:.1em;box-shadow:1px 2px 0 rgba(43,38,34,.3);
+}
+html[data-theme="edo"] .btn-p:hover{background:#2c5079}
+html[data-theme="edo"] .mini-btn:active,
+html[data-theme="edo"] .add-btn:active,
+html[data-theme="edo"] .btn-c:active,
+html[data-theme="edo"] .btn-p:active{transform:translate(1px,2px);box-shadow:none}
+html[data-theme="edo"] button:focus-visible{outline:2px solid #cf3a24;outline-offset:2px}
+html[data-theme="edo"] .chips{gap:6px}
+html[data-theme="edo"] .chip{
+  background:rgba(255,252,244,.5);border:1px solid rgba(43,38,34,.4);border-radius:2px;
+  padding:3px 12px;color:rgba(43,38,34,.75);letter-spacing:.1em;
+}
+html[data-theme="edo"] .chip:hover{background:#fffcf4;border-color:#2b2622;color:#2b2622}
+html[data-theme="edo"] .chip.on{background:#1f3a5a;border-color:#1f3a5a;color:#f8f2e4}
+
+/* ── 一覧（カードは千代紙。アイコンは白い丸の中、名前は下の題箋に） ── */
+html[data-theme="edo"] .launcher-header{padding-bottom:12px;border-bottom:1px solid rgba(43,38,34,.3)}
+html[data-theme="edo"] #grid{padding-top:6px}
+html[data-theme="edo"] .sec-label{
+  display:flex;align-items:center;gap:10px;font-size:11px;letter-spacing:.3em;color:#2b2622;margin:12px 0 8px;
+}
+html[data-theme="edo"] .sec-label::after{
+  content:"";flex:1;height:3px;border-top:1px solid rgba(43,38,34,.5);border-bottom:1px solid rgba(43,38,34,.2);
+}
+html[data-theme="edo"] .tile{
+  --pb:#27496d;--ps:28px 14px;
+  background:var(--pat) 0 0/var(--ps) repeat,var(--pb);
+  border:1px solid rgba(20,18,16,.5);padding:6px 0 0;gap:0;
+  box-shadow:2px 3px 0 rgba(12,22,36,.16);
+}
+html[data-theme="edo"] .tile.fav{padding:10px 0 0;min-height:100px}
+html[data-theme="edo"] .tile:hover{
+  transform:translateY(-2px);
+  box-shadow:0 0 0 2px #cf3a24,3px 6px 0 rgba(12,22,36,.2);
+}
+html[data-theme="edo"] body.dragging .tile:hover{transform:none;box-shadow:2px 3px 0 rgba(12,22,36,.16)}
+html[data-theme="edo"] .tile-icon{
+  margin:auto 0;width:36px;height:36px;display:grid;place-items:center;font-size:20px;
+  background:#f8f2e4;border-radius:50%;
+  box-shadow:0 0 0 1px rgba(20,18,16,.4),0 0 0 3.5px rgba(248,242,228,.4);
+}
+html[data-theme="edo"] .tile-icon img{width:23px;height:23px}
+html[data-theme="edo"] .tile.fav .tile-icon{width:50px;height:50px;font-size:28px}
+html[data-theme="edo"] .tile.fav .tile-icon img{width:32px;height:32px}
+html[data-theme="edo"] .tile-name{
+  align-self:stretch;max-width:none;margin-top:auto;padding:3px 5px 0;
+  background:#f8f2e4;border-top:1px solid rgba(20,18,16,.45);
+  border-bottom:4px solid #f8f2e4;      /* 下の余白は padding でなく枠で（3 行目がのぞかないように） */
+  color:#2b2622;font-size:10.5px;font-weight:600;
+}
+html[data-theme="edo"] .tile.fav .tile-name{font-size:11.5px;padding:4px 6px 0;border-bottom-width:5px}
+html[data-theme="edo"] .tile-star{
+  top:4px;right:4px;width:15px;height:15px;display:grid;place-items:center;font-size:9px;
+  background:#f8f2e4;border-radius:50%;color:#cf3a24;box-shadow:0 0 0 1px rgba(20,18,16,.4);
+}
+html[data-theme="edo"] .tile-badge{
+  top:4px;left:4px;background:#f8f2e4;color:#2b2622;border-radius:1px;box-shadow:0 0 0 1px rgba(20,18,16,.4);
+}
+html[data-theme="edo"] .tile-menu{background:rgba(43,38,34,.14);color:#2b2622}
+html[data-theme="edo"] .skel{border-radius:3px}
+
+/* ── メニュー・ダイアログ・お知らせ ── */
+html[data-theme="edo"] #ctx{
+  background:#f8f2e4;border:1.5px solid #2b2622;border-radius:3px;box-shadow:3px 4px 0 rgba(8,16,28,.3);
+}
+html[data-theme="edo"] .ctx-i{border-radius:1px;letter-spacing:.06em}
+html[data-theme="edo"] .ctx-i:hover{background:#1f3a5a;color:#f8f2e4}
+html[data-theme="edo"] .ctx-i.red:hover{background:#b3261a;color:#f8f2e4}
+html[data-theme="edo"] .ctx-sep{background:rgba(43,38,34,.3)}
+html[data-theme="edo"] .overlay{background:rgba(10,20,34,.6);backdrop-filter:blur(2px)}
+html[data-theme="edo"] .dlg{
+  background:var(--ed-paper),#f3ead7;border:1.5px solid #2b2622;border-radius:4px;
+  box-shadow:inset 0 0 0 3px #f3ead7,inset 0 0 0 4px rgba(43,38,34,.4),4px 6px 0 rgba(8,16,28,.4);
+}
+html[data-theme="edo"] .dlg h3{letter-spacing:.14em;display:flex;align-items:center;gap:9px}
+html[data-theme="edo"] .dlg h3::before{content:"";flex:0 0 9px;height:9px;background:#cf3a24}
+html[data-theme="edo"] .th-card{border-radius:3px;background:#f8f2e4}
+html[data-theme="edo"] .th-card svg{border-radius:2px}
+html[data-theme="edo"] table.rec tr.running td{background:rgba(207,58,36,.1)}
+html[data-theme="edo"] .bar-track{border-radius:0;background:rgba(43,38,34,.1)}
+html[data-theme="edo"] .bar-fill{border-radius:0;background:#1f3a5a}
+html[data-theme="edo"] #toast{
+  background:#1f3a5a;border:none;border-left:4px solid #cf3a24;border-radius:2px;color:#f8f2e4;
+  letter-spacing:.06em;box-shadow:3px 4px 0 rgba(8,16,28,.35);
+}
+html[data-theme="edo"] #loading{background:#1f3a5a}
+html[data-theme="edo"] .spinner{border-color:rgba(243,234,215,.25);border-top-color:#f3ead7}
+</style>
+<script>
+(() => {
+  const svg = (w, h, body) =>
+    `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'>${body}</svg>`)}")`;
+  const K = '#f1e8d4', AI = '#27496d';      // 生成り・藍
+
+  // 青海波: 下の段の波が上の段に重なるように、上から順に描く
+  const nami = (ground, line, sw) => svg(28, 14,
+    `<rect width='28' height='14' fill='${ground}'/><defs><g id='w' fill='${ground}' stroke='${line}' stroke-width='${sw}'>` +
+    `<circle r='13.5'/><circle r='9.6'/><circle r='5.7'/><circle r='1.9'/></g></defs>` +
+    [[14, -7], [0, 0], [28, 0], [14, 7], [0, 14], [28, 14], [14, 21]].map(([x, y]) => `<use href='#w' x='${x}' y='${y}'/>`).join(''));
+
+  // カードの和柄 8 種。[地の色, 柄, 1 つ分の大きさ]
+  const PATTERNS = [
+    // 0 青海波（藍）
+    [AI, nami(AI, '#dfd8c4', .9), '28px 14px'],
+    // 1 麻の葉（朱）: 正三角形の網目と、その重心から頂点への線
+    ['#b4452f', svg(30, 52, `<path fill='none' stroke='${K}' stroke-width='1.5' stroke-opacity='.8' d='M0 0H30M0 26H30M0 52H30M0 0 30 52M30 0 0 52` +
+      `M15 8.67 0 0M15 8.67 30 0M15 8.67V26M15 43.33 0 52M15 43.33 30 52M15 43.33V26` +
+      `M0 17.33V0M0 17.33 15 26M30 17.33V0M30 17.33 15 26M0 34.67V52M0 34.67 15 26M30 34.67V52M30 34.67 15 26'/>`), '15px 26px'],
+    // 2 市松（生成りと利休鼠。ほかの柄が濃いので、ここは淡く）
+    ['#ece2cc', svg(16, 16, `<path fill='#b3aa8f' d='M0 0h8v8H0zM8 8h8v8H8z'/>`), '16px 16px'],
+    // 3 七宝（山吹）
+    ['#c39a3d', svg(20, 20, `<g fill='none' stroke='${K}' stroke-width='1.1' stroke-opacity='.85'><circle cx='0' cy='0' r='10'/><circle cx='20' cy='0' r='10'/>` +
+      `<circle cx='0' cy='20' r='10'/><circle cx='20' cy='20' r='10'/><circle cx='10' cy='10' r='10'/></g>`), '20px 20px'],
+    // 4 矢絣（江戸紫）
+    ['#6a548e', svg(16, 8, `<path fill='${K}' fill-opacity='.82' d='M0 0 4 4 8 0V4L4 8 0 4ZM8 4 12 0 16 4V8L12 4 8 8Z'/>` +
+      `<path stroke='#6a548e' stroke-width='.7' d='M4 0V8M12 0V8'/>`), '24px 12px'],
+    // 5 鱗（浅葱）
+    ['#3d8785', svg(16, 28, `<path fill='#2a6866' d='M0 14 8 0 16 14ZM-8 28 0 14 8 28ZM8 28 16 14 24 28Z'/>`), '12px 21px'],
+    // 6 亀甲（抹茶）
+    ['#6f8048', svg(14, 24, `<path fill='none' stroke='${K}' stroke-width='1' stroke-opacity='.8' d='M7 0 14 4V12L7 16 0 12V4ZM7 16V24'/>`), '14px 24px'],
+    // 7 豆絞り（生成りに藍の点）
+    ['#efe6d2', svg(10, 10, `<g fill='${AI}'><circle cx='2.5' cy='2.5' r='1.9'/><circle cx='7.5' cy='7.5' r='1.9'/></g>`), '10px 10px'],
+  ];
+
+  // 紙の地（細かいむら）
+  const paper = svg(200, 200,
+    `<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/>` +
+    `<feColorMatrix values='0 0 0 0 .36  0 0 0 0 .28  0 0 0 0 .15  0 0 0 .1 0'/></filter><rect width='200' height='200' filter='url(#n)'/>`);
+  // 富士（裾に、すやり霞）
+  const fuji = svg(252, 96,
+    `<path fill='#1f3a5a' fill-opacity='.17' d='M0 96C52 88 86 66 106 34 110 27 113 24 117 24H135C139 24 142 27 146 34 166 66 200 88 252 96Z'/>` +
+    `<path fill='#fbf7ec' d='M106 34C110 27 113 24 117 24H135C139 24 142 27 146 34L140 42 133 34 126 44 119 34 112 42Z'/>` +
+    `<g fill='#f3ead7'><rect x='-8' y='74' width='112' height='7' rx='3.5'/><rect x='30' y='84' width='96' height='6' rx='3'/><rect x='168' y='66' width='96' height='6' rx='3'/></g>`);
+  const disc = (fill, stroke) => svg(26, 26, `<circle cx='13' cy='13' r='12' fill='${fill}'${stroke ? ` stroke='${stroke}' stroke-width='1'` : ''}/>`);
+
+  document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
+    `html[data-theme="edo"]{--ed-nami:${nami('#1f3a5a', '#2c5079', 1)};--ed-paper:${paper};--ed-fuji:${fuji};` +
+    `--ed-sun:${disc('#cf3a24')};--ed-moon:${disc('#fbf7ec', '#8d8474')}}` +
+    PATTERNS.map(([pb, pat, ps], i) => `html[data-theme="edo"] .tile[data-v="${i}"]{--pb:${pb};--pat:${pat};--ps:${ps}}`).join('') }));
+
+  const kan = n => { const d = '〇一二三四五六七八九'; if (n < 10) return d[n];
+    const t = Math.floor(n / 10), o = n % 10; return (t > 1 ? d[t] : '') + '十' + (o ? d[o] : ''); };
+
+  (window.LauncherThemes = window.LauncherThemes || {}).edo = {
+    name: '江戸の和柄',
+    desc: '藍と生成り、千代紙のカード',
+    preview: `<svg viewBox="0 0 160 84"><rect width="160" height="84" fill="#1f3a5a"/>
+      <g fill="none" stroke="#2c5079"><circle cx="0" cy="84" r="14"/><circle cx="0" cy="84" r="8"/><circle cx="28" cy="84" r="14"/><circle cx="28" cy="84" r="8"/><circle cx="132" cy="84" r="14"/><circle cx="132" cy="84" r="8"/><circle cx="160" cy="84" r="14"/><circle cx="160" cy="84" r="8"/><circle cx="160" cy="0" r="14"/><circle cx="160" cy="0" r="8"/><circle cx="0" cy="0" r="14"/><circle cx="0" cy="0" r="8"/></g>
+      <rect x="8" y="8" width="144" height="24" rx="1.5" fill="#f3ead7" stroke="#2b2622"/>
+      <path d="M12 31C24 30 32 24 37 17H42C47 24 55 30 66 31Z" fill="#1f3a5a" opacity=".22"/><circle cx="17" cy="14" r="3" fill="#cf3a24"/>
+      <text x="33" y="25" text-anchor="middle" font-family="Yu Mincho,serif" font-weight="600" font-size="11" fill="#2b2622">12:34</text>
+      <rect x="62" y="12" width="15" height="15" rx="2.5" fill="#cf3a24" transform="rotate(-4 69.5 19.5)"/>
+      <rect x="86" y="13" width="60" height="6" fill="#fffcf4" stroke="#2b2622" stroke-width=".5"/><rect x="86" y="22" width="18" height="5" fill="#1f3a5a"/>
+      <rect x="8" y="36" width="144" height="41" rx="1.5" fill="#f3ead7" stroke="#2b2622"/>
+      <g stroke="#2b2622" stroke-width=".6"><rect x="15" y="44" width="20" height="26" fill="#27496d"/><rect x="40" y="44" width="20" height="26" fill="#b4452f"/><rect x="65" y="44" width="20" height="26" fill="#c39a3d"/><rect x="90" y="44" width="20" height="26" fill="#6a548e"/><rect x="115" y="44" width="20" height="26" fill="#6f8048"/></g>
+      <g fill="#f8f2e4" stroke="#2b2622" stroke-width=".5"><rect x="15" y="64" width="20" height="6"/><rect x="40" y="64" width="20" height="6"/><rect x="65" y="64" width="20" height="6"/><rect x="90" y="64" width="20" height="6"/><rect x="115" y="64" width="20" height="6"/>
+      <circle cx="25" cy="54" r="6"/><circle cx="50" cy="54" r="6"/><circle cx="75" cy="54" r="6"/><circle cx="100" cy="54" r="6"/><circle cx="125" cy="54" r="6"/></g></svg>`,
+    // 左下のひとこと: 和風の月名・日と、十二時辰の刻
+    status(now){
+      const M = ['睦月', '如月', '弥生', '卯月', '皐月', '水無月', '文月', '葉月', '長月', '神無月', '霜月', '師走'];
+      const koku = '子丑寅卯辰巳午未申酉戌亥'[Math.floor(((now.getHours() + 1) % 24) / 2)];
+      return `${M[now.getMonth()]} ${kan(now.getDate())}日 ・ ${koku}の刻`;
+    },
+  };
+})();
+</script>

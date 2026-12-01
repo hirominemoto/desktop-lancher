@@ -158,6 +158,8 @@ def special(method, args):
         Path(args[0]).write_text(args[1], encoding="utf-8"); return True
     if method == "__read":
         return Path(args[0]).read_text(encoding="utf-8")
+    if method == "__page":      # 着せ替えの部品を差し込んだ画面（本物の main._page_html）
+        return main._page_html(args[0] if args else api._settings.get("theme"))[0]
     if method == "__log":
         return main.APP_LOG.read_text(encoding="utf-8") if main.APP_LOG.exists() else ""
     raise ValueError(f"unknown special {method}")

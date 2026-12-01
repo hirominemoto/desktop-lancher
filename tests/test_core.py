@@ -1021,3 +1021,74 @@ class TestNippo:
         """日報ファイルは「日報」を押したときだけ開く（起動しただけでは開かない）"""
         sandbox.api()
         sandbox.startfile.assert_not_called()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  D. 着せ替え
+# ══════════════════════════════════════════════════════════════════════════════
+class TestThemes:
+    """着せ替えの保存と、画面（ui/index.html）への部品（ui/themes/*.html）の差し込み"""
+
+    def test_default_is_standard_and_choice_survives_restart(self, sandbox):
+        api = sandbox.api()
+        assert J(api.get_settings())["theme"] == "standard"
+        assert J(api.set_theme("edo")) == {"ok": True, "theme": "edo"}
+        assert json.loads(sandbox.settings.read_text(encoding="utf-8"))["theme"] == "edo"
+        assert J(sandbox.api().get_settings())["theme"] == "edo"        # 起動し直しても同じ
+
+    @pytest.mark.parametrize("bad", ["", "nazo", None, 3, "../edo"])
+    def test_unknown_theme_rejected_and_not_saved(self, sandbox, bad):
+        api = sandbox.api()
+        r = J(api.set_theme(bad))
+        assert r["ok"] is False and "着せ替え" in r["error"]
+        assert J(api.get_settings())["theme"] == "standard"
+        assert not sandbox.settings.exists()
+
+    def test_unknown_theme_in_settings_falls_back_to_standard(self, sandbox):
+        sandbox.settings.write_text(json.dumps({"theme": "nazo"}), encoding="utf-8")
+        assert J(sandbox.api().get_settings())["theme"] == "standard"
+
+    def test_every_theme_has_its_file(self):
+        names = sorted(p.stem for p in main.THEMES_DIR.glob("*.html"))
+        assert names == sorted(n for n in main.THEMES if n != "standard")
+
+    def test_index_html_has_exactly_one_placeholder(self):
+        """差し込む目印は 1 つだけ（説明文などに同じ文字を書かない）"""
+        assert main.UI_HTML.read_text(encoding="utf-8").count("<!--THEMES-->") == 1
+
+    @pytest.mark.parametrize("name", list(main.THEMES))
+    def test_page_html_embeds_all_themes_and_marks_the_chosen_one(self, name):
+        html, used = main._page_html(name)
+        assert used == name
+        assert f'<html lang="ja" data-theme="{name}">' in html
+        assert "<!--THEMES-->" not in html
+        for other in main.THEMES:
+            if other != "standard":
+                assert f'html[data-theme="{other}"]' in html                          # CSS
+                assert f"LauncherThemes = window.LauncherThemes || {{}}).{other} = " in html   # 名前・絵
+
+    def test_parts_come_before_the_main_script(self):
+        """画面の JS は、起動した時点で着せ替えの一覧を読むので、部品が先に入っていること"""
+        html, _ = main._page_html("standard")
+        assert html.index("LauncherThemes || {}).edo") < html.index("const THEMES = {")
+
+    def test_missing_theme_file_falls_back_and_keeps_the_rest(self, sandbox, tmp_path, monkeypatch):
+        d = tmp_path / "themes"
+        d.mkdir()
+        (d / "edo.html").write_text('<style>html[data-theme="edo"]{}</style>', encoding="utf-8")
+        monkeypatch.setattr(main, "THEMES_DIR", d)
+        html, used = main._page_html("cockpit")          # 選んであった着せ替えの部品が無い
+        assert used == "standard" and 'data-theme="standard"' in html
+        assert 'html[data-theme="edo"]' in html and "<!--THEMES-->" not in html
+        assert main._page_html("edo")[1] == "edo"
+        assert "theme cockpit could not be read" in main.APP_LOG.read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize("name", [n for n in main.THEMES if n != "standard"])
+    def test_theme_file_is_self_contained(self, name):
+        """部品は index.html の中にそのまま入る。外のファイル・サイトを読みに行かないこと"""
+        t = (main.THEMES_DIR / f"{name}.html").read_text(encoding="utf-8")
+        assert "<!--THEMES-->" not in t
+        assert "https://" not in t and "http://" not in t.replace("http://www.w3.org/", "")
+        assert "@import" not in t and "<link" not in t and "src=" not in t
+        assert t.count("<script>") == 1 and t.count("</script>") == 1
+        assert t.count("<style>") == 1 and t.count("</style>") == 1
