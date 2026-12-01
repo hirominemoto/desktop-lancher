@@ -1,37 +1,38 @@
-<!-- 着せ替え: クリスマス（雪の夜）。main.py の _page_html が ui/index.html に差し込む。
+<!-- 着せ替え: クリスマス（赤と緑と金）。main.py の _page_html が ui/index.html に差し込む。
+     タイマーは赤いパネル（上の雪が白いふち取り）、一覧はもみの木の緑のパネル。
      色は index.html の :root の変数を上書きし、足りないところだけ個別に書く。
      雪・電飾は transform と opacity だけで動かす（描き直しをさせない）。 -->
 <style>
 html[data-theme="xmas"]{
   color-scheme:dark;
-  --ink:255,246,228; --ac:233,185,73; --ln:255,255,255; --sf:7,22,36;
-  --sh:2,10,18; --sh2:2,10,18; --dlg:20,46,70; --menu:18,42,64;
-  --red:#ff9488; --ok:#7be3a6;
-  --glass:rgba(15,38,59,.84); --glass-b:rgba(255,255,255,.16);
-  --glass-s:0 10px 30px rgba(2,10,18,.4);
+  --ink:255,246,228; --ac:240,192,79; --ln:255,255,255; --sf:4,34,22;
+  --sh:3,18,12; --sh2:3,18,12; --dlg:17,74,50; --menu:13,58,39;
+  --red:#ffb1a6; --ok:#8ff0b8;
+  --glass:#14573c; --glass-b:rgba(240,192,79,.55);
+  --glass-s:inset 0 1px 0 rgba(255,255,255,.16),0 10px 28px rgba(2,14,9,.5);
   --r-panel:18px; --r-tile:12px;
-  --accent:#e9b949; --accent2:#e9b949;
-  --text:#fff6e4; --muted:rgba(255,246,228,.68);
-  --xr:#cf3d33; --xg:#1f7a52; --cream:#fdf7ea;
+  --accent:#f0c04f; --accent2:#f0c04f;
+  --text:#fff6e4; --muted:rgba(255,246,228,.74);
+  --xr:#c8322a; --xg:#1f7a52; --gold:#f0c04f; --cream:#fdf7ea;
 }
-html[data-theme="xmas"] body{background:linear-gradient(180deg,#0b2035 0%,#12324d 52%,#1c4a66 100%)}
+html[data-theme="xmas"] body{background:radial-gradient(ellipse at 50% 0%,#17483a 0%,#0c2a1e 58%,#071c14 100%)}
 html[data-theme="xmas"] body::before,
 html[data-theme="xmas"] body::after{display:none}
-html[data-theme="xmas"] #app{padding-top:40px;padding-bottom:36px}
-html[data-theme="xmas"] #theme-status{color:#f3d58a;font-size:11px}
+html[data-theme="xmas"] #app{padding-top:46px;padding-bottom:38px}
+html[data-theme="xmas"] #theme-status{color:#ffd978;font-size:11px}
 
-/* ── 背景の絵（雪・電飾・雪の丘） ── */
+/* ── 背景の絵（雪・ガーランドと電飾・雪の丘） ── */
 html[data-theme="xmas"] .xm-sway{position:absolute;inset:0;animation:xm-sway 9s ease-in-out infinite alternate}
 html[data-theme="xmas"] .xm-snow{
   position:absolute;left:-24px;right:-24px;top:-320px;bottom:0;background-size:320px 320px;
   will-change:transform;animation:xm-fall linear infinite;
 }
-html[data-theme="xmas"] .xm-s1{opacity:.5;animation-duration:40s}
-html[data-theme="xmas"] .xm-s2{opacity:.75;animation-duration:25s}
+html[data-theme="xmas"] .xm-s1{opacity:.55;animation-duration:40s}
+html[data-theme="xmas"] .xm-s2{opacity:.8;animation-duration:25s}
 html[data-theme="xmas"] .xm-s3{animation-duration:15s}
 @keyframes xm-fall{to{transform:translate3d(0,320px,0)}}
 @keyframes xm-sway{from{transform:translateX(-14px)}to{transform:translateX(14px)}}
-html[data-theme="xmas"] .xm-lights{position:absolute;left:0;top:0;width:100%;height:40px}
+html[data-theme="xmas"] .xm-lights{position:absolute;left:0;top:0;width:100%;height:48px}
 html[data-theme="xmas"] .xm-la,
 html[data-theme="xmas"] .xm-lb{animation:xm-tw 3.4s ease-in-out infinite}
 html[data-theme="xmas"] .xm-lb{animation-delay:-1.7s}
@@ -44,29 +45,38 @@ html[data-theme="xmas"] .xm-trees{position:absolute;bottom:5px}
 html[data-theme="xmas"] .xm-tl{left:8px}
 html[data-theme="xmas"] .xm-tr{right:10px}
 @media (max-height:560px){
-  html[data-theme="xmas"] #app{padding-top:36px;padding-bottom:14px}
+  html[data-theme="xmas"] #app{padding-bottom:14px}
   html[data-theme="xmas"] .xm-ground,
   html[data-theme="xmas"] .xm-trees{display:none}
 }
 
-/* ── パネル（上に雪が積もる） ── */
+/* ── パネル（上に雪が積もる。タイマーは赤、一覧は緑。ふちは金） ── */
 html[data-theme="xmas"] #timer-panel,
 html[data-theme="xmas"] #launcher-panel{
-  position:relative;backdrop-filter:none;-webkit-backdrop-filter:none;
+  position:relative;backdrop-filter:none;-webkit-backdrop-filter:none;border-width:1.5px;
 }
-html[data-theme="xmas"] #launcher-panel{overflow:visible;min-height:0}
+html[data-theme="xmas"] #timer-panel{background:linear-gradient(180deg,#d0362c,#a51f1a)}
+html[data-theme="xmas"] #launcher-panel{
+  background:linear-gradient(180deg,#186542,#0f4a31);overflow:visible;min-height:0;
+}
 html[data-theme="xmas"] #timer-panel::before,
 html[data-theme="xmas"] #launcher-panel::before{
   content:"";position:absolute;left:14px;right:14px;top:-9px;height:16px;pointer-events:none;
   background:var(--xm-cap) 0 0/160px 16px repeat-x;
   -webkit-mask:linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
           mask:linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
-  filter:drop-shadow(0 1px 0 rgba(150,185,210,.55));
+  filter:drop-shadow(0 1px 0 rgba(60,10,8,.35));
+}
+/* 赤いパネルの右上に、ひいらぎ */
+html[data-theme="xmas"] #timer-panel::after{
+  content:"";position:absolute;right:20px;top:-15px;width:54px;height:38px;pointer-events:none;
+  background:var(--xm-holly) center/contain no-repeat;filter:drop-shadow(0 2px 2px rgba(60,8,6,.4));
 }
 
-/* ── タイマー（開始/停止ボタンはオーナメントの玉） ── */
-html[data-theme="xmas"] #timer-display{color:#fff6e4;text-shadow:0 0 18px rgba(255,214,120,.28)}
-html[data-theme="xmas"].timer-on #timer-display{color:#ffe7a8;text-shadow:0 0 22px rgba(255,205,96,.55)}
+/* ── タイマー（開始は緑の玉、動いている間は金の玉） ── */
+html[data-theme="xmas"] #timer-display{color:#fff6e4;text-shadow:0 2px 0 rgba(90,10,8,.35)}
+html[data-theme="xmas"].timer-on #timer-display{color:#ffe9a8;text-shadow:0 0 20px rgba(255,214,110,.65)}
+html[data-theme="xmas"] #timer-task-name{color:rgba(255,246,228,.9)}
 html[data-theme="xmas"] .dial-wrap{position:relative}
 html[data-theme="xmas"] .dial-wrap::before{
   content:"";position:absolute;left:50%;top:-7px;width:16px;height:9px;margin-left:-8px;z-index:1;
@@ -74,96 +84,118 @@ html[data-theme="xmas"] .dial-wrap::before{
 }
 html[data-theme="xmas"] .dial-wrap::after{
   content:"";position:absolute;left:50%;top:-16px;width:7px;height:7px;margin-left:-5.5px;
-  border:2px solid #d9a93a;border-radius:50%;pointer-events:none;
+  border:2px solid #e8bd55;border-radius:50%;pointer-events:none;
 }
 html[data-theme="xmas"] #dial-btn{
-  background:radial-gradient(circle at 34% 28%,#86e3b3 0,#2f9a6a 38%,#17603f 100%);
-  box-shadow:0 5px 16px rgba(2,14,10,.55),inset 0 -7px 12px rgba(0,0,0,.25);
+  background:radial-gradient(circle at 34% 28%,#8fe8b9 0,#2f9a6a 38%,#135a3b 100%);
+  box-shadow:0 5px 14px rgba(60,6,4,.55),inset 0 -7px 12px rgba(0,0,0,.25);
 }
 html[data-theme="xmas"] #dial-btn::before{
   inset:7px 26px 31px 10px;border:none;transform:rotate(-28deg);
-  background:radial-gradient(ellipse,rgba(255,255,255,.8),rgba(255,255,255,0) 70%);
+  background:radial-gradient(ellipse,rgba(255,255,255,.85),rgba(255,255,255,0) 70%);
 }
 html[data-theme="xmas"] #dial-btn:hover{
-  box-shadow:0 0 0 3px rgba(233,185,73,.6),0 6px 20px rgba(2,14,10,.6),inset 0 -7px 12px rgba(0,0,0,.25);
+  box-shadow:0 0 0 3px rgba(255,236,170,.75),0 6px 18px rgba(60,6,4,.6),inset 0 -7px 12px rgba(0,0,0,.25);
 }
 html[data-theme="xmas"] #dial-btn.stop{
-  background:radial-gradient(circle at 34% 28%,#ffa799 0,#d5382e 40%,#8e1c18 100%);
+  background:radial-gradient(circle at 34% 28%,#fff6cf 0,#f0c04f 40%,#b07d12 100%);
+  color:#5a3a05;box-shadow:0 0 22px rgba(255,214,110,.55),0 5px 14px rgba(60,6,4,.55),inset 0 -7px 12px rgba(120,70,0,.3);
 }
-html[data-theme="xmas"] #dial-btn:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+html[data-theme="xmas"] #dial-btn:focus-visible{outline:2px solid #fff6e4;outline-offset:4px}
 
-/* ── 入力欄・ボタン ── */
+/* ── 赤いパネルの中の入力欄・ボタン ── */
+html[data-theme="xmas"] #task-input,
 html[data-theme="xmas"] #memo-input{
-  flex:1;background:rgba(var(--sf),.52);border:1px solid rgba(var(--ln),.18);border-radius:10px;
-  padding:6px 11px;color:var(--text);font-size:12px;font-family:inherit;outline:none;
+  background:rgba(84,10,8,.42);border:1px solid rgba(255,255,255,.32);color:var(--text);
 }
-html[data-theme="xmas"] #memo-input:focus{border-color:var(--accent2);background:rgba(var(--sf),.75)}
+html[data-theme="xmas"] #memo-input{
+  flex:1;border-radius:10px;padding:6px 11px;font-size:12px;font-family:inherit;outline:none;
+}
+html[data-theme="xmas"] #task-input:focus,
+html[data-theme="xmas"] #memo-input:focus{background:rgba(84,10,8,.62);border-color:#ffe08a}
 html[data-theme="xmas"] #task-input::placeholder,
-html[data-theme="xmas"] #memo-input::placeholder,
+html[data-theme="xmas"] #memo-input::placeholder{color:rgba(255,246,228,.6)}
 html[data-theme="xmas"] #search-input::placeholder,
-html[data-theme="xmas"] .dlg input::placeholder{color:rgba(255,246,228,.45)}
-html[data-theme="xmas"] .stat b{color:#ffd978}
+html[data-theme="xmas"] .dlg input::placeholder{color:rgba(255,246,228,.5)}
+html[data-theme="xmas"] .stat{background:rgba(84,10,8,.4);border-color:rgba(255,255,255,.26);color:rgba(255,246,228,.85)}
+html[data-theme="xmas"] .stat b{color:#ffe08a}
+html[data-theme="xmas"] #timer-panel .mini-btn{
+  background:#fdf7ea;border:1px solid #fff;color:#135a3b;font-weight:700;
+  box-shadow:0 2px 0 rgba(90,10,8,.45);
+}
+html[data-theme="xmas"] #timer-panel .mini-btn:hover{background:#fff;transform:translateY(-1px);box-shadow:0 3px 0 rgba(90,10,8,.45)}
+html[data-theme="xmas"] #timer-panel .mini-btn:active{transform:translateY(1px);box-shadow:none}
+
+/* ── 緑のパネルの中（ボタンは赤、絞り込みは点けると赤） ── */
+html[data-theme="xmas"] .add-btn{
+  background:linear-gradient(180deg,#d83c32,#b1241e);border:1px solid rgba(240,192,79,.75);
+  color:#fff6e4;font-weight:700;box-shadow:0 2px 0 rgba(3,18,12,.45);
+}
+html[data-theme="xmas"] .add-btn:hover{background:linear-gradient(180deg,#e94f44,#c42c25)}
+html[data-theme="xmas"] .add-btn:active{transform:translateY(1px);box-shadow:none}
+html[data-theme="xmas"] .chip{
+  background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.3);color:rgba(255,246,228,.88);
+}
+html[data-theme="xmas"] .chip:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.45);color:#fff}
+html[data-theme="xmas"] .chip.on{
+  background:var(--xr);border-color:#f0c04f;color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(3,18,12,.4);
+}
 html[data-theme="xmas"] .mini-btn,
-html[data-theme="xmas"] .btn-c{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.24)}
+html[data-theme="xmas"] .btn-c{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.28)}
 html[data-theme="xmas"] .mini-btn:hover,
 html[data-theme="xmas"] .btn-c:hover{background:rgba(255,255,255,.22)}
-html[data-theme="xmas"] .add-btn{background:rgba(47,154,106,.32);border-color:rgba(120,215,168,.45)}
-html[data-theme="xmas"] .add-btn:hover{background:rgba(47,154,106,.55)}
-html[data-theme="xmas"] .btn-p{background:var(--xr)}
-html[data-theme="xmas"] .btn-p:hover{background:#e04d42}
-html[data-theme="xmas"] button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-html[data-theme="xmas"] .chip:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3);color:var(--text)}
-html[data-theme="xmas"] .chip.on{
-  background:var(--xr);border-color:#e9675d;color:#fff;box-shadow:0 2px 8px rgba(207,61,51,.45);
-}
+html[data-theme="xmas"] .btn-p{background:var(--xr);border:1px solid rgba(240,192,79,.75)}
+html[data-theme="xmas"] .btn-p:hover{background:#dd473c}
+html[data-theme="xmas"] button:focus-visible{outline:2px solid #ffe08a;outline-offset:2px}
 
-/* ── 一覧（カードは、縫い目のあるクリーム色の札。お気に入りはキャンディケインの縁） ── */
-html[data-theme="xmas"] .sec-label{color:#f3d58a;letter-spacing:.12em}
+/* ── 一覧（カードはクリーム色の札。名前の帯が赤・緑・金。お気に入りはキャンディケインの縁） ── */
+html[data-theme="xmas"] .sec-label{color:#ffd978;letter-spacing:.12em}
 html[data-theme="xmas"] .tile{
-  --st:#cf3d33;
-  background:color-mix(in srgb,var(--tc) 14%,#fdf7ea);border:none;
-  box-shadow:0 2px 0 rgba(3,12,22,.25),0 6px 14px rgba(3,12,22,.3);
+  --band:#c8322a;--band-ink:#fff6e4;
+  background:color-mix(in srgb,var(--tc) 10%,#fdf7ea);border:none;padding:9px 0 0;gap:0;
+  box-shadow:0 2px 0 rgba(3,18,12,.35),0 6px 14px rgba(3,18,12,.35);
 }
 html[data-theme="xmas"] .tile[data-v="1"],
 html[data-theme="xmas"] .tile[data-v="4"],
-html[data-theme="xmas"] .tile[data-v="7"]{--st:#1f7a52}
+html[data-theme="xmas"] .tile[data-v="7"]{--band:#1f8a5a}
 html[data-theme="xmas"] .tile[data-v="2"],
-html[data-theme="xmas"] .tile[data-v="5"]{--st:#b98a1a}
-html[data-theme="xmas"] .tile::after{
-  content:"";position:absolute;inset:4px;border:1.5px dashed var(--st);border-radius:9px;
-  opacity:.5;pointer-events:none;
-}
+html[data-theme="xmas"] .tile[data-v="5"]{--band:#f0c04f;--band-ink:#4a2f05}
 html[data-theme="xmas"] .tile.fav{
-  border:4px solid transparent;
+  --band:#c8322a;--band-ink:#fff6e4;padding:12px 0 0;border:4px solid transparent;
   background:linear-gradient(#fdf7ea,#fdf7ea) padding-box,
-             repeating-linear-gradient(-45deg,#cf3d33 0 7px,#fff 7px 14px) border-box;
+             repeating-linear-gradient(-45deg,#d23c33 0 7px,#fff 7px 14px) border-box;
 }
-html[data-theme="xmas"] .tile.fav::after{display:none}
-html[data-theme="xmas"] .tile:hover{box-shadow:0 0 0 2px rgba(233,185,73,.95),0 8px 18px rgba(3,12,22,.4)}
-html[data-theme="xmas"] body.dragging .tile:hover{box-shadow:0 2px 0 rgba(3,12,22,.25),0 6px 14px rgba(3,12,22,.3)}
-html[data-theme="xmas"] .tile-name{color:#3a2a22}
+html[data-theme="xmas"] .tile-icon{margin:auto 0}
+html[data-theme="xmas"] .tile-name{
+  align-self:stretch;max-width:none;margin-top:auto;padding:4px 5px 0;
+  background:var(--band);border-bottom:4px solid var(--band);   /* 下の余白は枠で（3 行目がのぞかないように） */
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35);color:var(--band-ink);
+}
+html[data-theme="xmas"] .tile.fav .tile-name{padding:5px 6px 0;border-bottom-width:5px}
+html[data-theme="xmas"] .tile:hover{box-shadow:0 0 0 2.5px #ffe08a,0 8px 18px rgba(3,18,12,.45)}
+html[data-theme="xmas"] body.dragging .tile:hover{box-shadow:0 2px 0 rgba(3,18,12,.35),0 6px 14px rgba(3,18,12,.35)}
 html[data-theme="xmas"] .tile-star{color:#d99a00}
-html[data-theme="xmas"] .tile-badge{background:rgba(31,122,82,.14);color:#1f5d47}
-html[data-theme="xmas"] .tile-menu{color:#5b4a3c}
+html[data-theme="xmas"] .tile-badge{background:rgba(31,122,82,.16);color:#135a3b}
+html[data-theme="xmas"] .tile-menu{background:rgba(0,0,0,.2);color:var(--band-ink)}
 html[data-theme="xmas"] #drag-ghost .drag-hint{color:#2b1c05}
 
 /* ── メニュー・ダイアログ・お知らせ ── */
-html[data-theme="xmas"] #ctx{border-color:rgba(255,255,255,.18)}
-html[data-theme="xmas"] .ctx-i:hover{background:rgba(233,185,73,.2)}
-html[data-theme="xmas"] .overlay{background:rgba(3,12,22,.58)}
+html[data-theme="xmas"] #ctx{border:1.5px solid rgba(240,192,79,.6)}
+html[data-theme="xmas"] .ctx-i:hover{background:rgba(240,192,79,.22)}
+html[data-theme="xmas"] .overlay{background:rgba(3,16,10,.62)}
 html[data-theme="xmas"] .dlg{
-  background:repeating-linear-gradient(-45deg,#cf3d33 0 9px,#fdf7ea 9px 18px) top/100% 7px no-repeat,
-             rgba(20,46,70,.98);
-  border-color:rgba(255,255,255,.2);padding-top:31px;
+  background:repeating-linear-gradient(-45deg,#d23c33 0 9px,#fdf7ea 9px 18px) top/100% 7px no-repeat,
+             linear-gradient(180deg,#186542,#0f4a31);
+  border:1.5px solid rgba(240,192,79,.6);padding-top:31px;
 }
-html[data-theme="xmas"] table.rec tr.running td{background:rgba(233,185,73,.16)}
-html[data-theme="xmas"] .bar-track{background:rgba(255,255,255,.1)}
-html[data-theme="xmas"] .bar-fill{background:linear-gradient(90deg,#cf3d33,#e9b949)}
+html[data-theme="xmas"] table.rec tr.running td{background:rgba(240,192,79,.18)}
+html[data-theme="xmas"] .bar-track{background:rgba(255,255,255,.12)}
+html[data-theme="xmas"] .bar-fill{background:linear-gradient(90deg,#e2463b,#f0c04f)}
 html[data-theme="xmas"] #toast{
   background:#fdf7ea;border:none;border-left:4px solid var(--xr);color:#4a1f1b;
-  box-shadow:0 8px 24px rgba(2,10,18,.5);
+  box-shadow:0 8px 24px rgba(2,14,9,.5);
 }
-html[data-theme="xmas"] #loading{background:#10283e}
+html[data-theme="xmas"] #loading{background:#0c2a1e}
 </style>
 <script>
 (() => {
@@ -171,7 +203,13 @@ html[data-theme="xmas"] #loading{background:#10283e}
   const NS = `xmlns='http://www.w3.org/2000/svg'`;
 
   // パネルの上に積もる雪（横につながる 160px の柄）
-  const cap = svg(`<svg ${NS} width='160' height='16'><path fill='#f6fbff' d='M0 9C10 3 25 3 34 8 42 4 58 1 70 7 80 4 92 5 100 9 112 3 130 2 140 7 148 5 155 6 160 9V12C152 15 142 11 130 13 118 16 104 12 92 13 80 15 66 11 52 13 40 16 26 12 14 13 8 14 4 13 0 12Z'/></svg>`);
+  const cap = svg(`<svg ${NS} width='160' height='16'><path fill='#ffffff' d='M0 9C10 3 25 3 34 8 42 4 58 1 70 7 80 4 92 5 100 9 112 3 130 2 140 7 148 5 155 6 160 9V12C152 15 142 11 130 13 118 16 104 12 92 13 80 15 66 11 52 13 40 16 26 12 14 13 8 14 4 13 0 12Z'/></svg>`);
+  // ひいらぎ（葉 3 枚と赤い実）
+  const leaf = `<path fill='#23935e' stroke='#0d4029' stroke-width='.8' d='M0 0Q3 -5 6 -3Q8 -7 11 -4Q14 -8 17 -4Q20 -5 24 0Q20 5 17 4Q14 8 11 4Q8 7 6 3Q3 5 0 0Z'/><path stroke='#0d4029' stroke-width='.6' d='M1 0H21'/>`;
+  const holly = svg(`<svg ${NS} width='54' height='38' viewBox='0 0 54 38'>` +
+    `<g transform='translate(27 15) rotate(84) scale(.78)'>${leaf}</g><g transform='translate(27 15) rotate(-160)'>${leaf}</g><g transform='translate(27 15) rotate(-20)'>${leaf}</g>` +
+    `<g fill='#ee3d31' stroke='#8a1713' stroke-width='.7'><circle cx='24.2' cy='16.6' r='3.7'/><circle cx='29.8' cy='16.6' r='3.7'/><circle cx='27' cy='12' r='3.7'/></g>` +
+    `<g fill='#fff' opacity='.85'><circle cx='23' cy='15.3' r='.9'/><circle cx='28.6' cy='15.3' r='.9'/><circle cx='25.8' cy='10.7' r='.9'/></g></svg>`);
   // 雪の粒: 320px 四方に、決まった場所へ散らす（毎回同じ並び）
   const flakes = (n, r, seed) => {
     const out = [];
@@ -183,68 +221,80 @@ html[data-theme="xmas"] #loading{background:#10283e}
     return out.join(',');
   };
   document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
-    `html[data-theme="xmas"]{--xm-cap:${cap}}` +
+    `html[data-theme="xmas"]{--xm-cap:${cap};--xm-holly:${holly}}` +
     `html[data-theme="xmas"] .xm-s1{background-image:${flakes(14, .9, 11)}}` +
     `html[data-theme="xmas"] .xm-s2{background-image:${flakes(10, 1.5, 47)}}` +
     `html[data-theme="xmas"] .xm-s3{background-image:${flakes(7, 2.3, 83)}}` }));
 
-  // 電飾: 192px ごとにくり返す。電線は 2 回たるみ、1 回のたるみに 4 個。色の組を 2 つに分けて交互に光らせる
+  // ガーランド: 192px ごとにくり返す。2 回たるみ、1 回のたるみに電球 4 個。色の組を 2 つに分けて交互に光らせる
+  const WIRE = 'M0 8Q48 28 96 8Q144 28 192 8';
   const bulbs = (cols, odd) => {
     let s = '';
     for (let k = 0; k < 2; k++) for (let i = 0; i < 4; i++) {
       const idx = k * 4 + i;
       if (idx % 2 !== odd) continue;
-      const t = (i + 1) / 5, x = +(k * 96 + 96 * t).toFixed(1), y = +(6 + 40 * t * (1 - t)).toFixed(1), c = cols[idx >> 1];
-      s += `<circle cx="${x}" cy="${y + 7}" r="9" fill="${c}" opacity=".2"/>` +
-           `<rect x="${x - 1.6}" y="${y - .5}" width="3.2" height="3.2" rx=".6" fill="#16382b"/>` +
-           `<ellipse cx="${x}" cy="${y + 7}" rx="3.5" ry="4.8" fill="${c}"/>` +
-           `<ellipse cx="${x - 1}" cy="${y + 5.4}" rx="1" ry="1.6" fill="#fff" opacity=".55"/>`;
+      const t = (i + 1) / 5, x = +(k * 96 + 96 * t).toFixed(1), y = +(8 + 40 * t * (1 - t) + 5).toFixed(1), c = cols[idx >> 1];
+      s += `<circle cx="${x}" cy="${y + 7}" r="10" fill="${c}" opacity=".24"/>` +
+           `<rect x="${x - 1.7}" y="${y - .5}" width="3.4" height="3.4" rx=".6" fill="#0b2e1f"/>` +
+           `<ellipse cx="${x}" cy="${y + 7}" rx="3.7" ry="5" fill="${c}"/>` +
+           `<ellipse cx="${x - 1.1}" cy="${y + 5.3}" rx="1" ry="1.7" fill="#fff" opacity=".6"/>`;
     }
     return s;
   };
+  const bow = x => `<g transform="translate(${x} 9)"><path fill="#e63c31" stroke="#8a1713" stroke-width=".8" d="M0 0C-4 -8-13 -8-12 0-13 7-4 6 0 0ZM0 0C4 -8 13 -8 12 0 13 7 4 6 0 0ZM-1 1-6 13-2 11 0 3 2 11 6 13 1 1Z"/><circle r="2.8" fill="#ff6a5e" stroke="#8a1713" stroke-width=".8"/></g>`;
   const tree = `<symbol id="xm-tree" viewBox="0 0 40 56"><rect x="17" y="46" width="6" height="10" fill="#5a3b2a"/>
-    <path fill="#1f5d47" d="M20 24 39 48H1ZM20 12 35 34H5ZM20 2 31 20H9Z"/>
-    <path fill="#f6fbff" d="M20 2 25 10 22 9 20 12 18 9 15 10ZM20 12 26.5 21.5 23 20.5 20 23.5 17 20.5 13.5 21.5ZM20 24 27.5 33.5 23.5 32.5 20 35.5 16.5 32.5 12.5 33.5Z"/></symbol>`;
+    <path fill="#2a8a5c" d="M20 24 39 48H1ZM20 12 35 34H5ZM20 2 31 20H9Z"/>
+    <path fill="#ffffff" d="M20 2 25 10 22 9 20 12 18 9 15 10ZM20 12 26.5 21.5 23 20.5 20 23.5 17 20.5 13.5 21.5ZM20 24 27.5 33.5 23.5 32.5 20 35.5 16.5 32.5 12.5 33.5Z"/></symbol>
+    <symbol id="xm-tree2" viewBox="0 -4 40 60"><use href="#xm-tree" width="40" height="56"/>
+    <path fill="#ffd35a" d="M20 -3.6 21.1 -.5 24.4 -.4 21.8 1.6 22.7 4.8 20 2.9 17.3 4.8 18.2 1.6 15.6 -.4 18.9 -.5Z"/>
+    <g fill="#ff5d4f"><circle cx="14" cy="17" r="1.7"/><circle cx="27" cy="30" r="1.7"/><circle cx="12" cy="44" r="1.8"/><circle cx="24" cy="41" r="1.8"/></g>
+    <g fill="#ffd35a"><circle cx="26" cy="17" r="1.7"/><circle cx="13" cy="30" r="1.7"/><circle cx="32" cy="44" r="1.8"/></g>
+    <g fill="#8fd8ff"><circle cx="20" cy="28" r="1.6"/><circle cx="18" cy="45" r="1.6"/></g></symbol>`;
   const scene =
     `<div class="xm-sway"><div class="xm-snow xm-s1"></div><div class="xm-snow xm-s2"></div></div>
      <svg class="xm-ground" viewBox="0 0 960 46" preserveAspectRatio="none">
-       <path fill="#c9dbea" d="M0 46V22C120 4 240 6 360 20 480 34 600 30 720 16 820 5 900 8 960 18V46Z"/>
-       <path fill="#f4f9fd" d="M0 46V32C140 16 300 20 440 30 600 42 760 24 960 30V46Z"/></svg>
-     <svg class="xm-trees xm-tl" width="118" height="56" viewBox="0 0 118 56"><defs>${tree}</defs>
-       <use href="#xm-tree" x="0" y="4" width="37" height="52"/><use href="#xm-tree" x="30" y="20" width="26" height="36"/>
-       <use href="#xm-tree" x="78" y="26" width="21" height="30"/></svg>
-     <svg class="xm-trees xm-tr" width="132" height="56" viewBox="0 0 132 56">
-       <use href="#xm-tree" x="0" y="24" width="23" height="32"/>
-       <rect x="38" y="33" width="34" height="20" fill="#6a4433"/><rect x="62" y="18" width="6" height="12" fill="#6a4433"/>
-       <rect x="60.5" y="16" width="9" height="3.5" rx="1.5" fill="#f6fbff"/>
-       <path fill="#7b5140" d="M38 35 55 22 72 35Z"/><path fill="#f6fbff" d="M33 35 55 17 77 35 73.5 35 55 20.5 36.5 35Z"/>
-       <rect x="43" y="39" width="9" height="8" rx="1" fill="#ffd772"/><path stroke="#6a4433" stroke-width="1" d="M47.5 39v8M43 43h9"/>
-       <circle cx="47.5" cy="43" r="11" fill="#ffd772" opacity=".2"/>
-       <rect x="59" y="41" width="7" height="12" rx="1" fill="#3d261c"/>
-       <use href="#xm-tree" x="84" y="6" width="36" height="50"/><use href="#xm-tree" x="112" y="28" width="20" height="28"/></svg>
+       <path fill="#cfe3da" d="M0 46V22C120 4 240 6 360 20 480 34 600 30 720 16 820 5 900 8 960 18V46Z"/>
+       <path fill="#ffffff" d="M0 46V32C140 16 300 20 440 30 600 42 760 24 960 30V46Z"/></svg>
+     <svg class="xm-trees xm-tl" width="118" height="60" viewBox="0 0 118 60"><defs>${tree}</defs>
+       <use href="#xm-tree2" x="0" y="2" width="39" height="58"/><use href="#xm-tree" x="32" y="24" width="26" height="36"/>
+       <use href="#xm-tree" x="78" y="30" width="21" height="30"/></svg>
+     <svg class="xm-trees xm-tr" width="134" height="60" viewBox="0 0 134 60">
+       <use href="#xm-tree" x="0" y="28" width="23" height="32"/>
+       <rect x="38" y="37" width="34" height="20" fill="#6a4433"/><rect x="62" y="22" width="6" height="12" fill="#6a4433"/>
+       <rect x="60.5" y="20" width="9" height="3.5" rx="1.5" fill="#ffffff"/>
+       <path fill="#7b5140" d="M38 39 55 26 72 39Z"/><path fill="#ffffff" d="M33 39 55 21 77 39 73.5 39 55 24.5 36.5 39Z"/>
+       <rect x="43" y="43" width="9" height="8" rx="1" fill="#ffd772"/><path stroke="#6a4433" stroke-width="1" d="M47.5 43v8M43 47h9"/>
+       <circle cx="47.5" cy="47" r="11" fill="#ffd772" opacity=".22"/>
+       <rect x="59" y="45" width="7" height="12" rx="1" fill="#3d261c"/><circle cx="62.5" cy="48.5" r="2.4" fill="none" stroke="#2a8a5c" stroke-width="1.4"/>
+       <use href="#xm-tree2" x="86" y="4" width="38" height="56"/><use href="#xm-tree" x="114" y="32" width="20" height="28"/></svg>
      <div class="xm-sway"><div class="xm-snow xm-s3"></div></div>
-     <svg class="xm-lights" width="100%" height="40"><defs>
-       <pattern id="xm-wire" width="192" height="40" patternUnits="userSpaceOnUse"><path d="M0 6Q48 26 96 6Q144 26 192 6" fill="none" stroke="#2f6b52" stroke-width="1.4"/></pattern>
-       <pattern id="xm-pa" width="192" height="40" patternUnits="userSpaceOnUse">${bulbs(['#ff5d4f', '#4fe08a', '#ffd35a', '#6ccaff'], 0)}</pattern>
-       <pattern id="xm-pb" width="192" height="40" patternUnits="userSpaceOnUse">${bulbs(['#ffd35a', '#6ccaff', '#ff5d4f', '#4fe08a'], 1)}</pattern></defs>
-       <rect width="100%" height="40" fill="url(#xm-wire)"/><rect class="xm-la" width="100%" height="40" fill="url(#xm-pa)"/>
-       <rect class="xm-lb" width="100%" height="40" fill="url(#xm-pb)"/></svg>`;
+     <svg class="xm-lights" width="100%" height="48"><defs>
+       <pattern id="xm-wire" width="192" height="48" patternUnits="userSpaceOnUse"><g fill="none" stroke-linecap="round">
+         <path d="${WIRE}" stroke="#12563a" stroke-width="12"/>
+         <path d="${WIRE}" stroke="#0b3a27" stroke-width="15" stroke-dasharray="1.2 6.3"/>
+         <path d="${WIRE}" stroke="#2f9a66" stroke-width="13" stroke-dasharray="1.4 3.6" stroke-dashoffset="2"/>
+         <path d="${WIRE}" stroke="#56c48b" stroke-width="9" stroke-dasharray="1 6.5" stroke-dashoffset="4"/></g>
+         ${bow(0)}${bow(96)}${bow(192)}</pattern>
+       <pattern id="xm-pa" width="192" height="48" patternUnits="userSpaceOnUse">${bulbs(['#ff5d4f', '#fff3c9', '#ffd35a', '#7fd2ff'], 0)}</pattern>
+       <pattern id="xm-pb" width="192" height="48" patternUnits="userSpaceOnUse">${bulbs(['#ffd35a', '#7fd2ff', '#ff5d4f', '#fff3c9'], 1)}</pattern></defs>
+       <rect width="100%" height="48" fill="url(#xm-wire)"/><rect class="xm-la" width="100%" height="48" fill="url(#xm-pa)"/>
+       <rect class="xm-lb" width="100%" height="48" fill="url(#xm-pb)"/></svg>`;
 
   (window.LauncherThemes = window.LauncherThemes || {}).xmas = {
     name: 'クリスマス',
-    desc: '雪の夜と、ちかちか光る電飾',
+    desc: '赤と緑と金。雪とガーランドの電飾',
     scene,
-    preview: `<svg viewBox="0 0 160 84"><defs><linearGradient id="th-x" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0b2035"/><stop offset="1" stop-color="#1c4a66"/></linearGradient></defs>
-      <rect width="160" height="84" fill="url(#th-x)"/>
-      <g fill="#fff" opacity=".8"><circle cx="12" cy="30" r="1"/><circle cx="150" cy="22" r="1.1"/><circle cx="4" cy="58" r=".9"/><circle cx="155" cy="50" r="1"/><circle cx="80" cy="33.5" r=".8"/></g>
-      <path d="M0 3Q20 11 40 3Q60 11 80 3Q100 11 120 3Q140 11 160 3" fill="none" stroke="#2f6b52"/>
-      <g><circle cx="10" cy="8" r="2" fill="#ff5d4f"/><circle cx="20" cy="9.5" r="2" fill="#ffd35a"/><circle cx="30" cy="8" r="2" fill="#4fe08a"/><circle cx="50" cy="8" r="2" fill="#6ccaff"/><circle cx="60" cy="9.5" r="2" fill="#ff5d4f"/><circle cx="70" cy="8" r="2" fill="#ffd35a"/><circle cx="90" cy="8" r="2" fill="#4fe08a"/><circle cx="100" cy="9.5" r="2" fill="#6ccaff"/><circle cx="110" cy="8" r="2" fill="#ff5d4f"/><circle cx="130" cy="8" r="2" fill="#ffd35a"/><circle cx="140" cy="9.5" r="2" fill="#4fe08a"/><circle cx="150" cy="8" r="2" fill="#6ccaff"/></g>
-      <rect x="8" y="15" width="144" height="18" rx="5" fill="#0f263b" opacity=".9"/><path d="M14 15q8-4 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-3 14 0v2H14z" fill="#f6fbff"/>
-      <rect x="15" y="20" width="24" height="8" rx="2" fill="#fff6e4" opacity=".85"/><circle cx="54" cy="24" r="6" fill="#2f9a6a"/><rect x="52" y="16.5" width="4" height="2.5" fill="#e9b949"/><rect x="70" y="20" width="74" height="4.5" rx="2" fill="#07182a"/>
-      <rect x="8" y="38" width="144" height="34" rx="5" fill="#0f263b" opacity=".9"/><path d="M14 38q8-4 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-3 14 0v2H14z" fill="#f6fbff"/>
-      <g fill="#fdf7ea"><rect x="15" y="46" width="20" height="20" rx="4"/><rect x="40" y="46" width="20" height="20" rx="4"/><rect x="65" y="46" width="20" height="20" rx="4"/><rect x="90" y="46" width="20" height="20" rx="4"/><rect x="115" y="46" width="20" height="20" rx="4"/></g>
-      <g fill="none" stroke-dasharray="2 1.5" stroke-width=".9"><rect x="17" y="48" width="16" height="16" rx="2.5" stroke="#cf3d33"/><rect x="42" y="48" width="16" height="16" rx="2.5" stroke="#1f7a52"/><rect x="67" y="48" width="16" height="16" rx="2.5" stroke="#b98a1a"/><rect x="92" y="48" width="16" height="16" rx="2.5" stroke="#cf3d33"/><rect x="117" y="48" width="16" height="16" rx="2.5" stroke="#1f7a52"/></g>
-      <path d="M0 84V78C40 70 90 74 160 76V84Z" fill="#f4f9fd"/></svg>`,
+    preview: `<svg viewBox="0 0 160 84"><rect width="160" height="84" fill="#0c2a1e"/>
+      <g fill="#fff" opacity=".85"><circle cx="5" cy="30" r="1"/><circle cx="156" cy="24" r="1.1"/><circle cx="3" cy="58" r=".9"/><circle cx="157" cy="52" r="1"/><circle cx="80" cy="35.5" r=".8"/></g>
+      <path d="M0 4Q20 13 40 4Q60 13 80 4Q100 13 120 4Q140 13 160 4" fill="none" stroke="#2f9a66" stroke-width="4" stroke-linecap="round"/>
+      <g fill="#e63c31"><circle cx="40" cy="4.5" r="2.6"/><circle cx="80" cy="4.5" r="2.6"/><circle cx="120" cy="4.5" r="2.6"/></g>
+      <g><circle cx="10" cy="11" r="1.9" fill="#ffd35a"/><circle cx="20" cy="12.5" r="1.9" fill="#fff3c9"/><circle cx="30" cy="11" r="1.9" fill="#ff5d4f"/><circle cx="50" cy="11" r="1.9" fill="#7fd2ff"/><circle cx="60" cy="12.5" r="1.9" fill="#ffd35a"/><circle cx="70" cy="11" r="1.9" fill="#fff3c9"/><circle cx="90" cy="11" r="1.9" fill="#ff5d4f"/><circle cx="100" cy="12.5" r="1.9" fill="#7fd2ff"/><circle cx="110" cy="11" r="1.9" fill="#ffd35a"/><circle cx="130" cy="11" r="1.9" fill="#fff3c9"/><circle cx="140" cy="12.5" r="1.9" fill="#ff5d4f"/><circle cx="150" cy="11" r="1.9" fill="#7fd2ff"/></g>
+      <rect x="8" y="18" width="144" height="18" rx="5" fill="#bd2a23" stroke="#f0c04f" stroke-width=".7"/><path d="M14 18q8-4 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-3 14 0v2H14z" fill="#fff"/>
+      <rect x="15" y="23" width="24" height="8" rx="2" fill="#fff6e4"/><circle cx="54" cy="27" r="6" fill="#2f9a6a"/><rect x="52" y="19.5" width="4" height="2.5" fill="#f0c04f"/><rect x="70" y="23" width="74" height="4.5" rx="2" fill="#6e1410"/>
+      <rect x="8" y="41" width="144" height="34" rx="5" fill="#14573c" stroke="#f0c04f" stroke-width=".7"/><path d="M14 41q8-4 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-4 18 0 8-3 16 0 9-3 14 0v2H14z" fill="#fff"/>
+      <g fill="#fdf7ea"><rect x="15" y="49" width="20" height="20" rx="4"/><rect x="40" y="49" width="20" height="20" rx="4"/><rect x="65" y="49" width="20" height="20" rx="4"/><rect x="90" y="49" width="20" height="20" rx="4"/><rect x="115" y="49" width="20" height="20" rx="4"/></g>
+      <path d="M15 62h20v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4z" fill="#c8322a"/><path d="M40 62h20v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4z" fill="#1f8a5a"/><path d="M65 62h20v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4z" fill="#f0c04f"/><path d="M90 62h20v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4z" fill="#c8322a"/><path d="M115 62h20v3a4 4 0 0 1-4 4h-12a4 4 0 0 1-4-4z" fill="#1f8a5a"/>
+      <path d="M0 84V79C40 72 90 76 160 78V84Z" fill="#fff"/></svg>`,
     // 左下のひとこと: クリスマスまでの日数
     status(now){
       const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();

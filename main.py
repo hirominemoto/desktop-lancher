@@ -147,7 +147,7 @@ KINDS     = ("app", "web", "dir", "file")
 _APP_EXTS = {".exe", ".lnk", ".bat", ".cmd"}
 # 着せ替え: 名前 → 起動した瞬間のウィンドウの地の色（画面が出るまでのちらつき防止）。
 # standard 以外は ui/themes/<名前>.html が部品（CSS と、名前・絵などの小さな JS）。
-THEMES    = {"standard": "#d8c8f5", "cockpit": "#1c2226", "xmas": "#10283e", "edo": "#1f3a5a"}
+THEMES    = {"standard": "#d8c8f5", "cockpit": "#1c2226", "xmas": "#0c2a1e", "edo": "#1f3a5a"}
 
 def _default_settings() -> dict:
     return {"custom_items": [], "pinned": [], "recent_tasks": [], "hidden_desktop": [],
