@@ -1532,6 +1532,13 @@ function themeTick(s){
   root.dataset.tod = h>=5&&h<10 ? 'morning' : h>=10&&h<16 ? 'day' : h>=16&&h<19 ? 'evening' : 'night';
   root.classList.toggle('timer-on', !!s.running);
   root.style.setProperty('--el', s.elapsed||0);
+  // いまの時・分（着せ替えの CSS が時計を描けるように。変わったときだけ書く）
+  const hm = h*60 + now.getMinutes();
+  if(themeTick._hm !== hm){
+    themeTick._hm = hm;
+    root.style.setProperty('--h', h);
+    root.style.setProperty('--m', now.getMinutes());
+  }
   let txt='';
   try{ const f=THEMES[theme] && THEMES[theme].status; if(f) txt=f(now, s)||''; }catch(e){}
   const el=document.getElementById('theme-status');

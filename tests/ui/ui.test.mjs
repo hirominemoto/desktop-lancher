@@ -482,6 +482,11 @@ test('着せ替え: 🎨 から選ぶとその場で切り替わり、保存さ�
   await waitFor(async () => (await a.br.call('__settings')).theme === 'cockpit', 3000, '保存');
   assert.equal(a.$('#th-grid .th-card.on').dataset.t, 'cockpit');
   await waitFor(() => /^LCL \d\d:\d\d:\d\d/.test(a.$('#theme-status').textContent), 3000, '時計');
+  // 着せ替えの CSS が時計を描けるように、いまの時・分と経過秒を渡している
+  const rootVar = n => a.doc.documentElement.style.getPropertyValue(n).trim();
+  assert.equal(rootVar('--h'), String(new Date().getHours()));
+  assert.match(rootVar('--m'), /^([0-9]|[1-5][0-9])$/);
+  assert.equal(rootVar('--el'), '0');
 
   a.click(a.$('#th-grid .th-card[data-t="xmas"]'));
   assert.equal(themeOf(a), 'xmas');
