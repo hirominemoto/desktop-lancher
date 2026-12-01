@@ -1,104 +1,153 @@
-<!-- 着せ替え: コックピット（計器盤）。main.py の _page_html が ui/index.html に差し込む。
-     色は index.html の :root の変数を上書きし、足りないところだけ個別に書く。 -->
+<!-- 着せ替え: コックピット（旅客機の計器盤）。main.py の _page_html が ui/index.html に差し込む。
+     色は index.html の :root の変数を上書きし、足りないところだけ個別に書く。
+     計器（航空時計・姿勢指示器）の絵は、下の JS が SVG を組み立てて CSS の変数に入れる。
+     色の使い分け: 白 = 目盛りと文字 / 緑 = 動作中 / 水色 = 選べるもの / 橙 = 注意 / 赤 = 秒針・STOP・OFF の札。 -->
 <style>
 html[data-theme="cockpit"]{
   color-scheme:dark;
-  --ink:226,233,236; --ac:79,216,255; --ln:160,180,190; --sf:8,11,13;
-  --sh:0,0,0; --sh2:0,0,0; --dlg:38,46,51; --menu:29,35,39;
-  --red:#ff7a6b; --ok:#4de38a;
-  --glass:#2a3237; --glass-b:#0c0f11;
-  --glass-s:inset 0 1px 0 rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.45);
-  --r-panel:10px; --r-tile:7px;
+  --ink:228,234,237; --ac:79,216,255; --ln:160,180,190; --sf:8,11,13;
+  --sh:0,0,0; --sh2:0,0,0; --dlg:48,57,63; --menu:29,35,39;
+  --red:#ff6b5c; --ok:#4de38a;
+  --glass:#343e44; --glass-b:#090b0d;
+  --glass-s:inset 0 1px 0 rgba(255,255,255,.1),0 8px 24px rgba(0,0,0,.5);
+  --r-panel:8px; --r-tile:6px;
   --accent:#4fd8ff; --accent2:#4fd8ff;
-  --text:#e2e9ec; --muted:#93a4ad;
-  --grn:#4de38a; --amb:#ffb938; --cy:#4fd8ff;
+  --text:#e6ecee; --muted:#9fb0b8;
+  --grn:#4de38a; --amb:#ffb938; --cy:#4fd8ff; --warn:#ff4a3d;
   --din:"Bahnschrift","Yu Gothic UI","游ゴシック UI","Meiryo UI",sans-serif;
   --screw:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Ccircle cx='5' cy='5' r='4' fill='%23566269' stroke='%230b0d0f'/%3E%3Cpath d='M2.4 3.7 7.6 6.3' stroke='%2314181b' stroke-width='1.1'/%3E%3C/svg%3E");
 }
 html[data-theme="cockpit"] body{
   font-family:var(--din);
   background:
-    repeating-linear-gradient(0deg,rgba(255,255,255,.014) 0 1px,transparent 1px 3px),
-    linear-gradient(180deg,#222a2f,#181d21);
+    repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,transparent 1px 3px),
+    linear-gradient(180deg,#1a1f23,#111518);
 }
 html[data-theme="cockpit"] body::before,
 html[data-theme="cockpit"] body::after{display:none}
 html[data-theme="cockpit"] .ei{display:none}
 html[data-theme="cockpit"] .et{display:inline}
 
-/* ── パネル（四隅にネジ） ── */
+/* ── パネル（灰色の板、四隅にネジ） ── */
 html[data-theme="cockpit"] #timer-panel,
 html[data-theme="cockpit"] #launcher-panel{
   backdrop-filter:none;-webkit-backdrop-filter:none;
   background:
     var(--screw) 6px 6px/10px no-repeat,
     var(--screw) right 6px top 6px/10px no-repeat,
-    var(--screw) 6px bottom 6px/10px no-repeat,
+    var(--screw) left 6px bottom 6px/10px no-repeat,
     var(--screw) right 6px bottom 6px/10px no-repeat,
-    linear-gradient(180deg,#2d363b,#252c31);
+    linear-gradient(180deg,#3d484f,#30393f);
 }
-html[data-theme="cockpit"] #timer-panel{padding:14px 22px;gap:18px}
+html[data-theme="cockpit"] #timer-panel{position:relative;padding:12px 24px;gap:18px}
 
-/* ── 経過時間の表示窓 ── */
+/* ── 航空時計（クロノグラフ）──
+   上の窓 = いまの時刻（時:分）、下の窓 = 経過時間。赤い指針は、タイマーの経過秒に合わせて 1 秒ずつ進む */
 html[data-theme="cockpit"] .clock-area{
-  position:relative;min-width:172px;padding:21px 14px 9px;
-  background:linear-gradient(180deg,#060a08,#0c1410);
-  border:1px solid #000;border-radius:6px;
-  box-shadow:inset 0 2px 8px rgba(0,0,0,.9),0 1px 0 rgba(255,255,255,.09);
+  position:relative;flex:0 0 136px;width:136px;height:136px;min-width:0;padding:0;border-radius:9px;
+  background:var(--ck-chrono) center/136px 136px no-repeat;
+  box-shadow:0 3px 8px rgba(0,0,0,.5),0 1px 0 rgba(255,255,255,.07);
 }
-html[data-theme="cockpit"] .clock-area::before,
+html[data-theme="cockpit"].timer-on .clock-area{background-image:var(--ck-chrono-run)}
+html[data-theme="cockpit"] .clock-area::before{
+  counter-reset:ckh var(--h,0) ckm var(--m,0);
+  content:counter(ckh,decimal-leading-zero) ":" counter(ckm,decimal-leading-zero);
+  position:absolute;left:46px;top:33px;width:44px;height:17px;text-align:center;
+  font:500 13px/18px var(--din);font-stretch:88%;letter-spacing:.06em;color:#c9d3d8;
+}
 html[data-theme="cockpit"] .clock-area::after{
-  position:absolute;top:6px;font:600 9px/1 var(--din);letter-spacing:.16em;
+  /* 赤い指針。数字の窓や 60・15・30・45 の数字に重ならないよう、目盛りの輪の上（半径 45〜58）だけを回る */
+  content:"";position:absolute;left:50%;top:10px;width:7px;height:13px;margin-left:-3.5px;pointer-events:none;
+  background:linear-gradient(90deg,#ff7163,#ff3b2d 50%,#c7261b);
+  clip-path:polygon(50% 0,100% 100%,0 100%);
+  filter:drop-shadow(0 0 3px rgba(255,74,61,.7));
+  transform-origin:3.5px 58px;transform:rotate(calc(var(--el,0) * 6deg));
+  transition:transform .26s cubic-bezier(.3,1.7,.6,1);
 }
-html[data-theme="cockpit"] .clock-area::before{content:"ET";left:9px;color:#6f8088}
-html[data-theme="cockpit"] .clock-area::after{content:"RUN";right:8px;color:#26332c}
-html[data-theme="cockpit"].timer-on .clock-area::after{color:var(--grn);text-shadow:0 0 8px rgba(77,227,138,.8)}
 html[data-theme="cockpit"] #timer-display{
-  font-family:var(--din);font-weight:300;font-stretch:82%;font-size:50px;letter-spacing:0;
-  color:#93a69d;text-shadow:none;
+  position:absolute;left:28px;top:60px;width:80px;height:28px;white-space:nowrap;   /* 窓（幅 64）の中央に。10 時間を超えると左右に少しはみ出す */
+  font:400 23px/29px var(--din);font-stretch:78%;letter-spacing:0;text-align:center;
+  color:#8f9da4;text-shadow:none;
 }
-html[data-theme="cockpit"].timer-on #timer-display{color:var(--grn);text-shadow:0 0 14px rgba(77,227,138,.45)}
-html[data-theme="cockpit"] #timer-task-name{color:var(--cy);margin:4px auto 0;letter-spacing:.04em}
+html[data-theme="cockpit"].timer-on #timer-display{color:#fff;text-shadow:0 0 10px rgba(255,255,255,.35)}
+/* タスク名は、スイッチの下の小さな表示窓に */
+html[data-theme="cockpit"] #timer-task-name{
+  position:absolute;left:calc(100% + 18px);bottom:3px;width:84px;max-width:none;margin:0;padding:4px 5px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  background:#0b0f11;border:1px solid #000;border-radius:3px;color:var(--cy);font-size:10px;line-height:1.2;
+  box-shadow:inset 0 1px 4px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.07);
+}
+html[data-theme="cockpit"] .dial-wrap::after{           /* タスク名の窓の上の銘板 */
+  content:"TASK";position:absolute;left:1px;bottom:29px;font:600 8px/1 var(--din);letter-spacing:.2em;color:#aeb9bf;
+}
 
-/* ── 開始/停止ボタン（まわりは 60 秒の目盛り。動いている間、橙の印が 1 秒ずつ回る） ── */
-html[data-theme="cockpit"] .dial-wrap{position:relative;width:88px;height:88px;justify-content:center;gap:0}
+/* ── 開始/停止 = 点灯式の押しボタンスイッチ（START は緑の文字、動いている間は STOP が赤く点灯） ── */
+html[data-theme="cockpit"] .dial-wrap{
+  position:relative;flex:0 0 84px;width:84px;height:136px;justify-content:flex-start;gap:7px;padding-top:5px;
+}
 html[data-theme="cockpit"] .dial-wrap::before{
-  content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
-  background:
-    repeating-conic-gradient(from -.7deg,#dfe6ea 0 1.4deg,transparent 1.4deg 30deg),
-    repeating-conic-gradient(from -.35deg,#71818a 0 .7deg,transparent .7deg 6deg);
-  -webkit-mask:radial-gradient(circle,transparent 0 37px,#000 37.5px 43px,transparent 43.5px);
-          mask:radial-gradient(circle,transparent 0 37px,#000 37.5px 43px,transparent 43.5px);
+  content:"CHRONO";font:600 8px/1 var(--din);letter-spacing:.24em;color:#aeb9bf;
 }
-html[data-theme="cockpit"] .dial-wrap::after{
-  content:"";position:absolute;left:50%;top:-1px;width:3px;height:9px;margin-left:-1.5px;border-radius:1px;
-  background:var(--amb);box-shadow:0 0 6px rgba(255,185,56,.85);pointer-events:none;
-  transform-origin:1.5px 45px;transform:rotate(calc(var(--el,0) * 6deg));
-  transition:transform .28s cubic-bezier(.3,1.7,.6,1);opacity:.35;
+html[data-theme="cockpit"] #dial-btn,
+html[data-theme="cockpit"] #dial-btn.stop{
+  width:78px;height:62px;border-radius:5px;font-size:0;background:#050607;border:1px solid #000;
+  box-shadow:0 0 0 2px #56626a,0 0 0 3px #0a0c0e,0 4px 8px rgba(0,0,0,.55);
 }
-html[data-theme="cockpit"].timer-on .dial-wrap::after{opacity:1}
-html[data-theme="cockpit"] #dial-btn{
-  width:58px;height:58px;font-size:19px;
-  background:radial-gradient(circle at 50% 28%,#444f56,#1b2125 70%);
-  border:2px solid #08090a;color:var(--grn);text-shadow:0 0 10px rgba(77,227,138,.7);
-  box-shadow:0 0 0 1px rgba(255,255,255,.07),0 4px 10px rgba(0,0,0,.6),inset 0 1px 1px rgba(255,255,255,.18);
+html[data-theme="cockpit"] #dial-btn::before,
+html[data-theme="cockpit"] #dial-btn::after{
+  position:absolute;inset:auto 4px;height:25px;display:grid;place-items:center;border:none;border-radius:2px;
+  font:700 12px/1 var(--din);letter-spacing:.16em;
 }
-html[data-theme="cockpit"] #dial-btn::before{border-color:rgba(255,255,255,.06)}
-html[data-theme="cockpit"] #dial-btn:hover{
-  transform:none;
-  box-shadow:0 0 0 1px rgba(79,216,255,.7),0 4px 12px rgba(0,0,0,.6),inset 0 1px 1px rgba(255,255,255,.2);
+html[data-theme="cockpit"] #dial-btn::before{
+  content:"START";top:4px;background:#0c1410;color:#5cf296;text-shadow:0 0 8px rgba(77,227,138,.8);
+}
+html[data-theme="cockpit"] #dial-btn::after{content:"STOP";bottom:4px;background:#130c0b;color:#4d2b27}
+html[data-theme="cockpit"] #dial-btn.stop::before{color:#1f3528;text-shadow:none}
+html[data-theme="cockpit"] #dial-btn.stop::after{
+  background:linear-gradient(180deg,#ff5545,#d6251a);color:#fff;text-shadow:0 0 6px rgba(255,255,255,.55);
+  box-shadow:0 0 16px rgba(255,70,50,.7),inset 0 1px 0 rgba(255,255,255,.35);
+}
+html[data-theme="cockpit"] #dial-btn:hover,
+html[data-theme="cockpit"] #dial-btn.stop:hover{
+  transform:none;box-shadow:0 0 0 2px #8fe4ff,0 0 0 3px #0a0c0e,0 4px 10px rgba(0,0,0,.6);
 }
 html[data-theme="cockpit"] #dial-btn:active{transform:translateY(1px)}
-html[data-theme="cockpit"] #dial-btn.stop{
-  background:radial-gradient(circle at 50% 28%,#4b3b3a,#211718 70%);
-  color:#ff6b5e;text-shadow:0 0 10px rgba(255,107,94,.8);
-}
-html[data-theme="cockpit"] #dial-btn.stop:hover{
-  box-shadow:0 0 0 1px rgba(255,107,94,.8),0 4px 12px rgba(0,0,0,.6),inset 0 1px 1px rgba(255,255,255,.2);
-}
-html[data-theme="cockpit"] #dial-btn:focus-visible{outline:2px solid var(--cy);outline-offset:3px}
+html[data-theme="cockpit"] #dial-btn:focus-visible{outline:2px solid var(--cy);outline-offset:4px}
 
-/* ── 入力欄（へこんだ表示窓） ── */
+/* ── 姿勢指示器（右端。止まっている間は赤い OFF の札、タイマーが動くとゆっくり傾く） ── */
+html[data-theme="cockpit"] .timer-right{margin-right:142px}
+html[data-theme="cockpit"] #timer-panel::after{            /* 空と地面の球 */
+  content:"";position:absolute;right:34px;top:50%;width:104px;height:104px;margin-top:-52px;border-radius:50%;
+  background:var(--ck-ball) 0 -52px/104px 208px no-repeat;filter:saturate(.5) brightness(.62);z-index:1;
+}
+html[data-theme="cockpit"] #timer-panel::before{           /* 枠・傾きの目盛り・機体の印（動かない） */
+  content:"";position:absolute;right:24px;top:50%;width:124px;height:124px;margin-top:-62px;z-index:2;
+  background:var(--ck-adi) center/124px 124px no-repeat;pointer-events:none;
+  filter:drop-shadow(0 3px 5px rgba(0,0,0,.5));
+}
+html[data-theme="cockpit"].timer-on #timer-panel::after{
+  filter:none;animation:ck-roll 17s ease-in-out infinite,ck-pitch 11s ease-in-out infinite;
+}
+html[data-theme="cockpit"].timer-on #timer-panel::before{background-image:var(--ck-adi-on)}
+@keyframes ck-roll{0%,100%{transform:rotate(0deg)}22%{transform:rotate(-5deg)}48%{transform:rotate(1.5deg)}74%{transform:rotate(4.5deg)}}
+@keyframes ck-pitch{0%,100%{background-position:0 -52px}35%{background-position:0 -48px}70%{background-position:0 -55px}}
+@media (prefers-reduced-motion:reduce){
+  html[data-theme="cockpit"].timer-on #timer-panel::after{animation:none}
+  html[data-theme="cockpit"] .clock-area::after{transition:none}
+}
+@media (max-width:900px){                                   /* 幅がせまいときは時計とスイッチだけ */
+  html[data-theme="cockpit"] #timer-panel::before,
+  html[data-theme="cockpit"] #timer-panel::after{display:none}
+  html[data-theme="cockpit"] .timer-right{margin-right:0}
+}
+
+/* ── 入力欄（へこんだ表示窓。左に小さな銘板） ── */
+html[data-theme="cockpit"] .timer-right .task-row::before{
+  flex:0 0 34px;text-align:right;font:600 8px/1 var(--din);letter-spacing:.2em;color:#aeb9bf;
+}
+html[data-theme="cockpit"] .timer-right .task-row:nth-child(1)::before{content:"TASK"}
+html[data-theme="cockpit"] .timer-right .task-row:nth-child(2)::before{content:"MEMO"}
+html[data-theme="cockpit"] .timer-bottom{padding-left:42px}
 html[data-theme="cockpit"] #task-input,
 html[data-theme="cockpit"] #memo-input,
 html[data-theme="cockpit"] #search-input,
@@ -106,7 +155,7 @@ html[data-theme="cockpit"] .dlg input:not([type=checkbox]),
 html[data-theme="cockpit"] .dlg textarea,
 html[data-theme="cockpit"] .dlg select{
   background:#0b0f11;border:1px solid #000;border-radius:5px;color:var(--text);
-  box-shadow:inset 0 1px 5px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.07);
+  box-shadow:inset 0 1px 5px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.08);
   caret-color:var(--cy);font-family:var(--din);
 }
 html[data-theme="cockpit"] #memo-input{flex:1;padding:6px 11px;font-size:12px;outline:none}
@@ -117,15 +166,15 @@ html[data-theme="cockpit"] .dlg input:not([type=checkbox]):focus,
 html[data-theme="cockpit"] .dlg textarea:focus,
 html[data-theme="cockpit"] .dlg select:focus{
   background:#0b0f11;border-color:var(--cy);
-  box-shadow:inset 0 1px 5px rgba(0,0,0,.8),0 0 0 2px rgba(79,216,255,.18);
+  box-shadow:inset 0 1px 5px rgba(0,0,0,.8),0 0 0 2px rgba(79,216,255,.2);
 }
 html[data-theme="cockpit"] #task-input::placeholder,
 html[data-theme="cockpit"] #memo-input::placeholder,
 html[data-theme="cockpit"] #search-input::placeholder,
-html[data-theme="cockpit"] .dlg input::placeholder{color:#5f6f77}
+html[data-theme="cockpit"] .dlg input::placeholder{color:#62727a}
 html[data-theme="cockpit"] .stat{
   background:#0b0f11;border:1px solid #000;border-radius:4px;letter-spacing:.06em;
-  box-shadow:inset 0 1px 4px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.06);
+  box-shadow:inset 0 1px 4px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.07);
 }
 html[data-theme="cockpit"] .stat b{color:var(--grn);font-weight:500;margin-left:4px}
 
@@ -133,13 +182,13 @@ html[data-theme="cockpit"] .stat b{color:var(--grn);font-weight:500;margin-left:
 html[data-theme="cockpit"] .mini-btn,
 html[data-theme="cockpit"] .add-btn,
 html[data-theme="cockpit"] .btn-c{
-  background:linear-gradient(180deg,#3a444b,#293036);border:1px solid #090b0d;border-radius:5px;
+  background:linear-gradient(180deg,#2a3136,#1b2024);border:1px solid #050607;border-radius:5px;
   color:var(--text);letter-spacing:.06em;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 1px 2px rgba(0,0,0,.5);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.13),0 1px 2px rgba(0,0,0,.5);
 }
 html[data-theme="cockpit"] .mini-btn:hover,
 html[data-theme="cockpit"] .add-btn:hover,
-html[data-theme="cockpit"] .btn-c:hover{background:linear-gradient(180deg,#414c53,#2d353b);color:var(--cy)}
+html[data-theme="cockpit"] .btn-c:hover{background:linear-gradient(180deg,#323a40,#20262a);color:var(--cy)}
 html[data-theme="cockpit"] .mini-btn:active,
 html[data-theme="cockpit"] .add-btn:active,
 html[data-theme="cockpit"] .btn-c:active,
@@ -151,37 +200,46 @@ html[data-theme="cockpit"] .btn-p{
 }
 html[data-theme="cockpit"] .btn-p:hover{background:linear-gradient(180deg,#8debff,#43c6f0)}
 html[data-theme="cockpit"] button:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+/* 終了は、黄と黒のしま模様で囲んだ「守られたスイッチ」 */
+html[data-theme="cockpit"] #quit-btn{
+  border:4px solid transparent;border-radius:5px;
+  background:linear-gradient(#1b2024,#1b2024) padding-box,
+             repeating-linear-gradient(-45deg,#f2c230 0 7px,#111416 7px 14px) border-box;
+}
 
 /* ── 絞り込み（点灯する表示灯） ── */
 html[data-theme="cockpit"] .launcher-header{
-  padding-bottom:12px;border-bottom:1px solid #14181b;box-shadow:0 1px 0 rgba(255,255,255,.05);
+  padding-bottom:12px;border-bottom:1px solid #1d2327;box-shadow:0 1px 0 rgba(255,255,255,.06);
 }
 html[data-theme="cockpit"] .chips{gap:6px}
 html[data-theme="cockpit"] .chip{
   background:#12171a;border:1px solid #000;border-radius:3px;padding:4px 12px 5px;
-  color:#7a8b94;letter-spacing:.08em;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.04),0 1px 0 rgba(255,255,255,.06);
+  color:#8696a0;letter-spacing:.08em;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.04),0 1px 0 rgba(255,255,255,.08);
 }
-html[data-theme="cockpit"] .chip:hover{color:#cfd9dd;background:#12171a;border-color:#000}
+html[data-theme="cockpit"] .chip:hover{color:#dbe3e6;background:#12171a;border-color:#000}
 html[data-theme="cockpit"] .chip.on{
   color:var(--grn);background:#0c1511;border-color:#000;text-shadow:0 0 8px rgba(77,227,138,.65);
-  box-shadow:inset 0 -2px 0 var(--grn),inset 0 0 14px rgba(77,227,138,.1),0 1px 0 rgba(255,255,255,.06);
+  box-shadow:inset 0 -2px 0 var(--grn),inset 0 0 14px rgba(77,227,138,.1),0 1px 0 rgba(255,255,255,.08);
 }
 
 /* ── 一覧 ── */
 html[data-theme="cockpit"] #grid{padding-top:6px}
 html[data-theme="cockpit"] .sec-label{
-  display:flex;align-items:center;gap:10px;color:#b4c1c7;letter-spacing:.2em;margin:12px 0 8px;
+  display:flex;align-items:center;gap:8px;color:#c9d3d8;letter-spacing:.2em;margin:12px 0 8px;
+}
+html[data-theme="cockpit"] .sec-label::before{           /* 赤い三角の指標 */
+  content:"";border:4px solid transparent;border-left:6px solid var(--warn);margin-right:-4px;
 }
 html[data-theme="cockpit"] .sec-label::after{
-  content:"";flex:1;height:1px;background:linear-gradient(90deg,#4a565d,rgba(74,86,93,0));
+  content:"";flex:1;height:1px;background:linear-gradient(90deg,#5b6870,rgba(91,104,112,0));
 }
-/* カード = 押しボタン。上の小さなランプは、アイコンの色から */
+/* カード = 灰色の板に並ぶ黒いキー。上の小さなランプは、アイコンの色から */
 html[data-theme="cockpit"] .tile{
   --led:var(--tc);
-  background:linear-gradient(180deg,#343e44,#272e33 55%,#20262a);
-  border:1px solid #08090b;padding:13px 6px 5px;gap:4px;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 2px 0 #0d1012,0 4px 8px rgba(0,0,0,.35);
+  background:linear-gradient(180deg,#262d31,#171c1f 60%,#131719);
+  border:1px solid #040506;padding:13px 6px 5px;gap:4px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 2px 0 #0a0c0e,0 4px 8px rgba(0,0,0,.4);
 }
 @supports (color:oklch(from red l c h)){
   html[data-theme="cockpit"] .tile{--led:oklch(from var(--tc) .84 calc(c * 2.4) h)}
@@ -193,41 +251,42 @@ html[data-theme="cockpit"] .tile::before{
 }
 html[data-theme="cockpit"] .tile:hover{
   transform:translateY(-1px);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(79,216,255,.6),0 2px 0 #0d1012,0 5px 10px rgba(0,0,0,.4);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 1px rgba(79,216,255,.7),0 2px 0 #0a0c0e,0 5px 10px rgba(0,0,0,.45);
 }
 html[data-theme="cockpit"] .tile:active{transform:translateY(1px);box-shadow:inset 0 2px 5px rgba(0,0,0,.6)}
 html[data-theme="cockpit"] body.dragging .tile:hover{
-  transform:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 2px 0 #0d1012,0 4px 8px rgba(0,0,0,.35);
+  transform:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 2px 0 #0a0c0e,0 4px 8px rgba(0,0,0,.4);
 }
-html[data-theme="cockpit"] .tile-name{color:#dfe6ea;font-weight:600;letter-spacing:.02em}
+html[data-theme="cockpit"] .tile-name{color:#eef2f3;font-weight:600;letter-spacing:.02em}
 html[data-theme="cockpit"] .tile-icon:not(:has(img)){filter:grayscale(1) brightness(1.25)}
 html[data-theme="cockpit"] .tile-star{color:var(--amb);text-shadow:0 0 6px rgba(255,185,56,.7)}
 html[data-theme="cockpit"] .tile-badge{background:#0b0f11;color:#9eb0b9;border-radius:2px;letter-spacing:.06em}
-html[data-theme="cockpit"] .tile-menu{background:rgba(255,255,255,.12);color:#cfd9dd}
+html[data-theme="cockpit"] .tile-menu{background:rgba(255,255,255,.14);color:#dbe3e6}
 html[data-theme="cockpit"] #drag-ghost .drag-hint{color:#03222c}
 
 /* ── メニュー・ダイアログ・お知らせ ── */
 html[data-theme="cockpit"] #ctx{
   background:#1d2327;border:1px solid #000;border-radius:6px;
-  box-shadow:0 10px 30px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.07);
+  box-shadow:0 10px 30px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);
 }
 html[data-theme="cockpit"] .ctx-i{border-radius:3px;letter-spacing:.04em}
 html[data-theme="cockpit"] .ctx-i:hover{background:rgba(79,216,255,.14)}
-html[data-theme="cockpit"] .ctx-sep{background:#000;box-shadow:0 1px 0 rgba(255,255,255,.06)}
-html[data-theme="cockpit"] .overlay{background:rgba(4,6,7,.62);backdrop-filter:blur(3px)}
+html[data-theme="cockpit"] .ctx-sep{background:#000;box-shadow:0 1px 0 rgba(255,255,255,.07)}
+html[data-theme="cockpit"] .overlay{background:rgba(4,6,7,.64);backdrop-filter:blur(3px)}
 html[data-theme="cockpit"] .dlg{
   background:
     var(--screw) 6px 6px/10px no-repeat,
     var(--screw) right 6px top 6px/10px no-repeat,
-    linear-gradient(180deg,#2d363b,#242b30);
-  border:1px solid #090b0d;border-radius:10px;
-  box-shadow:0 24px 60px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08);
+    linear-gradient(180deg,#3d484f,#2f383e);
+  border:1px solid #090b0d;border-radius:8px;
+  box-shadow:0 24px 60px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.1);
 }
 html[data-theme="cockpit"] .dlg h3{
-  font-size:13px;letter-spacing:.2em;color:#c8d2d7;padding-bottom:10px;
-  border-bottom:1px solid #14181b;box-shadow:0 1px 0 rgba(255,255,255,.05);
+  font-size:13px;letter-spacing:.2em;color:#dbe3e6;padding-bottom:10px;
+  border-bottom:1px solid #1d2327;box-shadow:0 1px 0 rgba(255,255,255,.06);
 }
-html[data-theme="cockpit"] table.rec tr.running td{background:rgba(255,185,56,.13)}
+html[data-theme="cockpit"] .th-card{background:#1b2024;border-color:#050607}
+html[data-theme="cockpit"] table.rec tr.running td{background:rgba(255,185,56,.14)}
 html[data-theme="cockpit"] .bar-track{background:#0b0f11;box-shadow:inset 0 1px 3px rgba(0,0,0,.8)}
 html[data-theme="cockpit"] .bar-fill{background:linear-gradient(90deg,#2aa765,var(--grn))}
 html[data-theme="cockpit"] #toast{
@@ -238,23 +297,85 @@ html[data-theme="cockpit"] #loading{background:#1c2226}
 html[data-theme="cockpit"] #status-row{letter-spacing:.1em}
 </style>
 <script>
-(window.LauncherThemes = window.LauncherThemes || {}).cockpit = {
-  name: 'コックピット',
-  desc: '計器盤ふうの暗い画面',
-  preview: `<svg viewBox="0 0 160 84"><rect width="160" height="84" fill="#1c2226"/>
-    <rect x="8" y="8" width="144" height="24" rx="3" fill="#2a3237" stroke="#0c0f11"/>
-    <rect x="13" y="12" width="40" height="16" rx="2" fill="#070b09"/><text x="33" y="24.5" text-anchor="middle" font-family="Bahnschrift,sans-serif" font-size="11" fill="#4de38a">12:34</text>
-    <circle cx="68" cy="20" r="9" fill="none" stroke="#dfe6ea" stroke-width="1.6" stroke-dasharray=".8 3.9"/><circle cx="68" cy="20" r="5.5" fill="#1b2125" stroke="#08090a"/><path d="M66.6 17.6v4.8l4-2.4z" fill="#4de38a"/>
-    <rect x="84" y="13" width="62" height="6" rx="1.5" fill="#0b0f11"/><rect x="84" y="22" width="14" height="5" rx="1" fill="#0b0f11"/>
-    <rect x="8" y="36" width="144" height="41" rx="3" fill="#2a3237" stroke="#0c0f11"/>
-    <g fill="#12171a"><rect x="14" y="40" width="18" height="6" rx="1"/><rect x="35" y="40" width="18" height="6" rx="1"/><rect x="56" y="40" width="18" height="6" rx="1"/></g><rect x="14" y="45" width="18" height="1" fill="#4de38a"/>
-    <g fill="#2e373d" stroke="#08090b" stroke-width=".8"><rect x="14" y="51" width="20" height="20" rx="2.5"/><rect x="39" y="51" width="20" height="20" rx="2.5"/><rect x="64" y="51" width="20" height="20" rx="2.5"/><rect x="89" y="51" width="20" height="20" rx="2.5"/><rect x="114" y="51" width="20" height="20" rx="2.5"/></g>
-    <rect x="20" y="54" width="8" height="1.6" rx=".8" fill="#4de38a"/><rect x="45" y="54" width="8" height="1.6" rx=".8" fill="#ffb938"/><rect x="70" y="54" width="8" height="1.6" rx=".8" fill="#4fd8ff"/><rect x="95" y="54" width="8" height="1.6" rx=".8" fill="#ff8f7d"/><rect x="120" y="54" width="8" height="1.6" rx=".8" fill="#c9a3ff"/></svg>`,
-  // 左下のひとこと: 現地時刻（計器盤の時計）
-  status(now){
-    const p = n => String(n).padStart(2, '0');
-    const M = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-    return `LCL ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}　${p(now.getDate())} ${M[now.getMonth()]} ${now.getFullYear()}`;
-  },
-};
+(() => {
+  const svg = (w, h, body) =>
+    `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}' font-family='Bahnschrift,Segoe UI,sans-serif'>${body}</svg>`)}")`;
+  // 中心 (cx,cy) から、真上を 0 度として時計回りに deg 度、半径 r の点
+  const P = (cx, cy, r, deg) => { const a = deg * Math.PI / 180; return `${(cx + r * Math.sin(a)).toFixed(1)} ${(cy - r * Math.cos(a)).toFixed(1)}`; };
+  const screw = (x, y) => `<circle cx='${x}' cy='${y}' r='3.6' fill='#566269' stroke='#0b0d0f'/><path d='M${x - 2.4} ${y - 1.2} ${x + 2.4} ${y + 1.2}' stroke='#14181b' stroke-width='1'/>`;
+  const plate = n => `<rect x='.5' y='.5' width='${n - 1}' height='${n - 1}' rx='9' fill='#171b1e' stroke='#050607'/><path d='M9 1.5H${n - 9}' stroke='#fff' stroke-opacity='.1'/>` +
+    screw(10, 10) + screw(n - 10, 10) + screw(10, n - 10) + screw(n - 10, n - 10);
+
+  // 航空時計の文字盤（136px 四方の板に、半径 62 の丸い文字盤）。run = 動作中（RUN が緑に点く）
+  const chrono = run => {
+    const C = 68, R = 62;
+    let ticks = '';
+    for (let i = 0; i < 60; i++) {
+      const big = i % 5 === 0;
+      ticks += `<path d='M${P(C, C, big ? R - 12 : R - 8, i * 6)}L${P(C, C, R - 3, i * 6)}' stroke='${big ? '#f2f5f6' : '#8a98a0'}' stroke-width='${big ? 1.8 : 1}'/>`;
+    }
+    const nums = ['60', '15', '30', '45'].map((s, i) => { const [x, y] = P(C, C + 3.4, R - 21, i * 90).split(' '); return `<text x='${x}' y='${y}' text-anchor='middle'>${s}</text>`; }).join('');
+    return svg(136, 136, plate(136) +
+      `<circle cx='${C}' cy='${C}' r='${R}' fill='#050708' stroke='#56626a' stroke-width='1.6'/><circle cx='${C}' cy='${C}' r='${R - 2}' fill='none' stroke='#000' stroke-width='1.4'/>` +
+      ticks + `<g font-size='9.5' font-weight='600' fill='#e6ecee'>${nums}</g>` +
+      `<path d='M64.4 1.6H71.6L68 7.6Z' fill='#ff4a3d'/>` +                                     // 60 の位置の赤い指標
+      `<g fill='#0d1211' stroke='#000'><rect x='46' y='33' width='44' height='17' rx='2'/><rect x='36' y='60' width='64' height='28' rx='3'/></g>` +
+      `<path d='M47 49.5H89M37 87.5H99' stroke='#fff' stroke-opacity='.09'/>` +
+      `<g font-size='6.6' font-weight='600' letter-spacing='.8'><text x='37' y='57' fill='#93a1a9'>ET</text>` +
+      `<text x='99' y='57' text-anchor='end' fill='${run ? '#4de38a' : '#27352e'}'>RUN</text></g>`);
+  };
+
+  // 姿勢指示器: 動く球（空と地面、5 度ごとの線）と、動かない枠（傾きの目盛り・機体の印・OFF の札）
+  const ball = (() => {
+    let s = `<rect width='104' height='104' fill='#2f86dc'/><rect y='104' width='104' height='104' fill='#7a4a22'/><path d='M0 104H104' stroke='#fff' stroke-width='1.6'/>`;
+    for (const d of [-20, -15, -10, -5, 5, 10, 15, 20]) {
+      const y = 104 - d * 1.5, w = d % 10 === 0 ? 15 : 7;
+      s += `<path d='M${52 - w} ${y}H${52 + w}' stroke='#fff' stroke-width='1.1'/>`;
+      if (d % 10 === 0) s += `<text x='${52 - w - 3}' y='${y + 2.3}' text-anchor='end' font-size='6.5' fill='#fff'>${Math.abs(d)}</text>`;
+    }
+    return svg(104, 208, s);
+  })();
+  const adi = on => {
+    const C = 62;
+    let scale = '';
+    for (const d of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60])
+      scale += `<path d='M${P(C, C, 51, d)}L${P(C, C, d % 30 === 0 ? 43 : 46, d)}' stroke='#fff' stroke-width='${d % 30 === 0 ? 1.6 : 1}'/>`;
+    return svg(124, 124,
+      `<path fill='#171b1e' stroke='#050607' fill-rule='evenodd' d='M9 .5H115A8.5 8.5 0 0 1 123.5 9V115A8.5 8.5 0 0 1 115 123.5H9A8.5 8.5 0 0 1 .5 115V9A8.5 8.5 0 0 1 9 .5ZM62 10A52 52 0 1 1 61.9 10Z'/>` +
+      screw(10, 10) + screw(114, 10) + screw(10, 114) + screw(114, 114) +
+      `<circle cx='62' cy='62' r='52' fill='none' stroke='#56626a' stroke-width='1.6'/><circle cx='62' cy='62' r='50.4' fill='none' stroke='#000' stroke-opacity='.55' stroke-width='2.4'/>` +
+      scale + `<path d='M62 20 58.4 12.5H65.6Z' fill='#fff'/>` +
+      `<g fill='#ffb21a' stroke='#1a1200' stroke-width='.8'><path d='M27 60.5H50V66.5H46V64H27Z'/><path d='M97 60.5H74V66.5H78V64H97Z'/><rect x='60' y='60' width='4' height='4'/></g>` +
+      (on ? '' : `<rect x='22' y='36' width='25' height='13' rx='1.5' fill='#e3321f' stroke='#5a0f08' stroke-width='.8'/><text x='34.5' y='45.7' text-anchor='middle' font-size='8' font-weight='700' fill='#fff' letter-spacing='.6'>OFF</text>`));
+  };
+
+  document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
+    `html[data-theme="cockpit"]{--ck-chrono:${chrono(false)};--ck-chrono-run:${chrono(true)};--ck-ball:${ball};--ck-adi:${adi(false)};--ck-adi-on:${adi(true)}}` }));
+
+  (window.LauncherThemes = window.LauncherThemes || {}).cockpit = {
+    name: 'コックピット',
+    desc: '旅客機の計器盤。航空時計と姿勢指示器',
+    preview: `<svg viewBox="0 0 160 84"><rect width="160" height="84" fill="#15191c"/>
+      <rect x="8" y="7" width="144" height="30" rx="3" fill="#39434a" stroke="#090b0d"/>
+      <rect x="12" y="10" width="24" height="24" rx="2" fill="#171b1e"/><circle cx="24" cy="22" r="10.5" fill="#050708" stroke="#56626a" stroke-width=".8"/>
+      <circle cx="24" cy="22" r="8.6" fill="none" stroke="#f2f5f6" stroke-width="1.6" stroke-dasharray=".7 3.8"/><rect x="18.5" y="21" width="11" height="5" rx=".8" fill="#0d1211"/>
+      <path d="M24 22 29.2 14.5" stroke="#ff4a3d" stroke-width="1.1" stroke-linecap="round"/><circle cx="24" cy="22" r="1.1" fill="#e6ecee"/>
+      <rect x="40" y="12" width="15" height="12" rx="1.5" fill="#050607" stroke="#56626a" stroke-width=".8"/><rect x="41.5" y="13.5" width="12" height="4" fill="#0c1410"/><rect x="41.5" y="18.5" width="12" height="4" fill="#e2392c"/>
+      <rect x="40" y="28" width="15" height="5" rx="1" fill="#0b0f11"/>
+      <rect x="61" y="12" width="56" height="6" rx="1.5" fill="#0b0f11"/><rect x="61" y="21" width="56" height="5" rx="1.5" fill="#0b0f11"/><rect x="61" y="29" width="16" height="4.5" rx="1" fill="#0b0f11"/>
+      <rect x="123" y="10" width="24" height="24" rx="2" fill="#171b1e"/><clipPath id="th-c"><circle cx="135" cy="22" r="10"/></clipPath>
+      <g clip-path="url(#th-c)"><rect x="123" y="10" width="24" height="12" fill="#2f86dc"/><rect x="123" y="22" width="24" height="12" fill="#7a4a22"/><path d="M123 22H147" stroke="#fff" stroke-width=".8"/></g>
+      <path d="M128 22H133M137 22H142" stroke="#ffb21a" stroke-width="1.6"/><circle cx="135" cy="22" r="10" fill="none" stroke="#56626a" stroke-width=".8"/>
+      <rect x="8" y="41" width="144" height="36" rx="3" fill="#39434a" stroke="#090b0d"/>
+      <g fill="#12171a"><rect x="14" y="45" width="18" height="6" rx="1"/><rect x="35" y="45" width="18" height="6" rx="1"/><rect x="56" y="45" width="18" height="6" rx="1"/></g><rect x="14" y="50" width="18" height="1" fill="#4de38a"/>
+      <g fill="#1b2024" stroke="#040506" stroke-width=".8"><rect x="14" y="55" width="20" height="18" rx="2.5"/><rect x="39" y="55" width="20" height="18" rx="2.5"/><rect x="64" y="55" width="20" height="18" rx="2.5"/><rect x="89" y="55" width="20" height="18" rx="2.5"/><rect x="114" y="55" width="20" height="18" rx="2.5"/></g>
+      <rect x="20" y="57.5" width="8" height="1.6" rx=".8" fill="#4de38a"/><rect x="45" y="57.5" width="8" height="1.6" rx=".8" fill="#ffb938"/><rect x="70" y="57.5" width="8" height="1.6" rx=".8" fill="#4fd8ff"/><rect x="95" y="57.5" width="8" height="1.6" rx=".8" fill="#ff8f7d"/><rect x="120" y="57.5" width="8" height="1.6" rx=".8" fill="#c9a3ff"/></svg>`,
+    // 左下のひとこと: 現地時刻（計器盤の時計）
+    status(now){
+      const p = n => String(n).padStart(2, '0');
+      const M = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+      return `LCL ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}　${p(now.getDate())} ${M[now.getMonth()]} ${now.getFullYear()}`;
+    },
+  };
+})();
 </script>
