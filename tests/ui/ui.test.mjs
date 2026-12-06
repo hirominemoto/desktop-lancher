@@ -232,6 +232,63 @@ test('ドラッグでお気に入りへ入れる・外す', () => withApp({}, as
   await waitFor(async () => !(await a.br.call('__settings')).pinned.some(p => p.endsWith('メモ.txt')), 3000, 'お気に入りから外す');
 }));
 
+test('ドラッグ中: つかんだカードがその場所へ動いて見える → Esc で元に戻り、保存しない', () => withApp({}, async a => {
+  await a.ready();
+  const main = () => [...a.doc.querySelectorAll('.main-grid .tile-name')].map(e => e.textContent);
+  const m0 = main();
+  const src = a.tile(m0[0]), dst = a.tile(m0[2]);
+  rect(src, 0); rect(dst, 300);
+  const down = new a.win.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 });
+  src.dispatchEvent(down);
+  if (!a.win.eval('drag')) new a.win.Function('event', src.getAttribute('onpointerdown')).call(src, down);
+  a.win.__hit = dst;
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointermove', { bubbles: true, clientX: 320, clientY: 20 }));
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointermove', { bubbles: true, clientX: 321, clientY: 21 }));
+  assert.deepEqual(main().slice(0, 3), [m0[1], m0[2], m0[0]], '落とす前から並びが見える');
+  assert.ok(a.tile(m0[0]).classList.contains('drag-src'));
+  a.win.__hit = null;
+  a.doc.dispatchEvent(new a.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.deepEqual(main(), m0, 'Esc で元の並び');
+  await sleep(300);
+  assert.deepEqual(await order(a), []);
+}));
+
+test('ドラッグ: お気に入りが 1 枚だけのとき、持ち出してから空いたお気に入りへ戻すと、お気に入りのまま', () => withApp({}, async a => {
+  await a.ready();
+  await a.ctx('経費アプリ', 'お気に入り切り替え');                          // お気に入りを 台帳 の 1 枚だけに
+  await waitFor(() => !a.tile('経費アプリ').classList.contains('fav'), 3000, '1 枚に');
+  const src = a.tile('台帳'), other = a.tile('メモ');
+  rect(src, 0); rect(other, 300);
+  const down = new a.win.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 });
+  src.dispatchEvent(down);
+  if (!a.win.eval('drag')) new a.win.Function('event', src.getAttribute('onpointerdown')).call(src, down);
+  a.win.__hit = other;                                                       // 下の一覧へ持ち出す
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointermove', { bubbles: true, clientX: 320, clientY: 20 }));
+  const fav = a.$('#grid .fav-grid');
+  assert.ok(fav, 'お気に入りの区切りは残っている');
+  assert.equal(fav.querySelectorAll('.tile').length, 0);
+  assert.equal(a.$('.drag-hint').textContent, 'お気に入りから外す');
+  a.win.__hit = fav;                                                         // 空いたお気に入りへ戻す
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointermove', { bubbles: true, clientX: 30, clientY: 30 }));
+  assert.equal(fav.querySelectorAll('.tile').length, 1, '戻せる');
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointerup', { bubbles: true, clientX: 30, clientY: 30 }));
+  a.win.__hit = null;
+  await sleep(400);
+  assert.ok(a.tile('台帳').classList.contains('fav'));
+  assert.ok((await a.br.call('__settings')).pinned.some(p => p.endsWith('台帳.xlsx')), 'お気に入りのまま保存');
+}));
+
+test('コピー: クリップボードが使えないときは「コピーできませんでした」と出す', () => withApp({}, async a => {
+  await a.ready();
+  a.win.navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+  a.doc.execCommand = () => false;
+  await a.ctx('経費アプリ', 'URLをコピー');
+  await waitFor(() => /コピーできませんでした/.test(a.toast()), 2000, '失敗の表示');
+  a.doc.execCommand = () => true;                                            // 昔ながらの方法でコピーできたとき
+  await a.ctx('経費アプリ', 'URLをコピー');
+  await waitFor(() => /コピーしました/.test(a.toast()), 2000, '成功の表示');
+}));
+
 test('右クリック: 左へ / 右へ / 先頭へ / 最後へ', () => withApp({}, async a => {
   await a.ready();
   const sec = () => [...a.doc.querySelectorAll('.main-grid .tile-name')].map(e => e.textContent);
@@ -389,6 +446,36 @@ test('タイマー: 開始→経過表示→メモつきで停止→記録の表
   await waitFor(async () => (await a.br.call('__records')).length === 1, 3000, '消す');
 }));
 
+test('記録: 開始・終了の時刻を直すと、分と今日の合計が計算し直される', () => withApp({}, async a => {
+  await a.ready();
+  await a.br.call('__write_records', [[
+    { '開始': '09:00:00', '終了': '10:00:00', '分': '60', 'タスク': '企画書', 'メモ': '' },
+    { '開始': '10:00:00', '終了': '10:30:00', '分': '30', 'タスク': '会議', 'メモ': '' }]]);
+  a.click(a.btn('.action-row', '記録'));
+  await waitFor(() => a.shown('rec-dlg') && /90分/.test(a.$('#rec-total').textContent), 3000, '記録');
+  a.click(a.$$('#rec-body tr[data-i]')[0].querySelector('button[title="直す"]'));
+  assert.equal(a.$('#red-start').value, '09:00:00');
+  assert.equal(a.$('#red-end').value, '10:00:00');
+  a.$('#red-start').value = '08:30:00';
+  a.$('#red-end').value = '10:15:00';
+  a.$('#red-end').dispatchEvent(new a.win.Event('input', { bubbles: true }));
+  assert.match(a.$('#red-time').textContent, /作業時間 105分（いまは 60分）/);
+  a.$('#red-end').value = '08:00:00';
+  a.$('#red-end').dispatchEvent(new a.win.Event('input', { bubbles: true }));
+  assert.match(a.$('#red-time').textContent, /開始より後/);
+  a.click(a.btn('#red-dlg', '保存'));                                   // だめな時刻は保存されない
+  await waitFor(() => /開始より後/.test(a.toast()), 3000, 'エラー');
+  assert.equal((await a.br.call('__records'))[0]['分'], '60');
+  a.$('#red-end').value = '10:15:00';
+  a.click(a.btn('#red-dlg', '保存'));
+  await waitFor(async () => (await a.br.call('__records'))[0]['分'] === '105', 3000, '保存');
+  const r = (await a.br.call('__records'))[0];
+  assert.equal(r['開始'], '08:30:00'); assert.equal(r['終了'], '10:15:00');
+  await waitFor(() => /135分/.test(a.$('#rec-total').textContent), 3000, '合計の表示');
+  await waitFor(() => a.$('#total-min').textContent === '135分', 3000, '今日合計');
+  assert.match(a.$('#rec-body').textContent, /105/);
+}));
+
 // ── 日報 ────────────────────────────────────────────────────────────────────
 test('日報: 作成中…→保存→ファイルを開く→もう一度押すと上書き確認→失敗時は要約だけ', () => withApp({}, async a => {
   await a.ready();
@@ -428,6 +515,39 @@ test('日報: 作成中…→保存→ファイルを開く→もう一度押す
   await waitFor(() => a.shown('nip-dlg') && /⚠/.test(a.$('#nip-info').textContent), 8000, '失敗時');
   assert.match(a.$('#nip-body').value, /生成失敗/);
   assert.match(await a.br.call('__read', [info.nippo]), /企画書/);
+}));
+
+// ── リンク先（右クリック） ─────────────────────────────────────────────────
+test('右クリック: URL・パスをコピー／リンク先を確認・編集（追加したものだけ編集できる）', () => withApp({}, async a => {
+  await a.ready();
+  await a.ctx('経費アプリ', 'URLをコピー');
+  await waitFor(() => a.win.__clip === 'https://keihi.example/', 2000, 'URL のコピー');
+  a.tile('台帳').dispatchEvent(new a.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+  assert.match(a.$('#ctx-path').title, /台帳\.xlsx$/);                 // メニューの頭に場所が出る
+  a.click([...a.doc.querySelectorAll('#ctx .ctx-i')].find(e => e.textContent.includes('パスをコピー')));
+  await waitFor(() => /台帳\.xlsx$/.test(a.win.__clip || ''), 2000, 'パスのコピー');
+  // デスクトップのものは確認とコピーだけ
+  await a.ctx('台帳', 'リンク先を確認');
+  await waitFor(() => a.shown('path-dlg'), 3000, 'リンク先');
+  assert.match(a.$('#pi-path').value, /台帳\.xlsx$/);
+  assert.equal(a.$('#pi-path').readOnly, true);
+  assert.equal(a.$('#pi-save').style.display, 'none');
+  a.click(a.btn('#path-dlg', '閉じる'));
+  // 追加したものは書きかえられる（お気に入りはそのまま）
+  await a.ctx('経費アプリ', 'リンク先を確認');
+  await waitFor(() => a.shown('path-dlg') && a.$('#pi-path').value === 'https://keihi.example/', 3000, 'リンク先2');
+  assert.equal(a.$('#pi-path').readOnly, false);
+  assert.equal(a.$('#pi-save').disabled, true);
+  a.type('#pi-path', 'https://keihi.example/v2');
+  assert.equal(a.$('#pi-save').disabled, false);
+  a.click(a.$('#pi-save'));
+  await waitFor(async () => (await a.br.call('__settings')).custom_items.some(i => i.path === 'https://keihi.example/v2'), 3000, '保存');
+  const s = await a.br.call('__settings');
+  assert.ok(s.pinned.includes('https://keihi.example/v2') && !s.pinned.includes('https://keihi.example/'));
+  await waitFor(() => a.tile('経費アプリ')?.dataset.p === 'https://keihi.example/v2', 3000, 'カードの更新');
+  assert.ok(a.tile('経費アプリ').classList.contains('fav'));
+  a.click(a.tile('経費アプリ'));
+  await waitFor(async () => (await a.calls('browser')).some(c => c.args[0] === 'https://keihi.example/v2'), 3000, '新しい URL で開く');
 }));
 
 // ── 設定 ────────────────────────────────────────────────────────────────────

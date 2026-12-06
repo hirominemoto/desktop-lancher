@@ -210,7 +210,7 @@ body::after{content:"";position:fixed;width:350px;height:350px;border-radius:50%
 body.dragging, body.dragging *{cursor:grabbing !important}
 body.dragging .tile:hover{transform:none;box-shadow:0 2px 10px rgba(var(--sh2),.08)}
 body.dragging .tile-menu{display:none !important}
-.tile.drag-src{opacity:.3;transform:scale(.94) !important;box-shadow:none !important}
+.tile.drag-src{opacity:.35;transform:scale(.94) !important;box-shadow:none !important;outline:2px dashed rgba(var(--ac),.55);outline-offset:2px}
 #drag-ghost{
   position:fixed;left:0;top:0;z-index:960;pointer-events:none;margin:0;
   opacity:.94;transform-origin:center;overflow:visible;
@@ -237,6 +237,15 @@ body.dragging .tile-menu{display:none !important}
   padding:16px;text-align:center;font-size:12px;color:var(--muted);margin-bottom:8px;
 }
 body.dragging .drop-zone{display:block}
+/* ドラッグでカードを持ち出して区切りが空になっても、高さを残して戻せるようにする */
+body.dragging .fav-grid:empty,body.dragging .main-grid:empty{
+  min-height:84px;border:2px dashed rgba(var(--ac),.4);
+}
+body.dragging .fav-grid:empty::before,body.dragging .main-grid:empty::before{
+  grid-column:1/-1;align-self:center;text-align:center;font-size:12px;color:var(--muted);
+}
+body.dragging .fav-grid:empty::before{content:'★ ここに戻すと お気に入り のまま'}
+body.dragging .main-grid:empty::before{content:'ここに戻すと お気に入り から外れます'}
 .tile.flip{transition:transform .22s ease !important}
 .tile img{-webkit-user-drag:none;pointer-events:none}
 .reorder-hint{font-size:10px;color:var(--muted);margin:8px 0 0;opacity:.8}
@@ -262,6 +271,13 @@ body.dragging .drop-zone{display:block}
 }
 .ctx-i:hover{background:rgba(var(--ln),.09)}
 .ctx-i.red{color:var(--red)}
+.ctx-path{padding:5px 13px 7px;font-size:11px;color:var(--muted);max-width:300px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid rgba(var(--ln),.12);
+  margin-bottom:4px;user-select:text}
+.pi-row{display:flex;gap:6px;align-items:center;margin-bottom:9px}
+.pi-row input{flex:1;margin-bottom:0 !important}
+.pi-lbl{font-size:11px;color:var(--muted);display:block;margin-bottom:4px}
+.pi-note{font-size:11px;color:var(--muted);line-height:1.55;margin:2px 0 4px}
 
 /* ── DIALOGS ──────────────────────────────────────────── */
 .overlay{
@@ -292,6 +308,11 @@ body.dragging .drop-zone{display:block}
 }
 .btn-c:hover{background:rgba(var(--sf),.88)}
 
+.red-times{display:flex;align-items:flex-end;gap:8px}
+.red-times label{flex:1;font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+.red-times .red-sep{padding-bottom:18px;color:var(--muted)}
+.dlg input[type=time]{font-variant-numeric:tabular-nums}
+.dlg input:disabled{opacity:.55}
 table.rec{width:100%;border-collapse:collapse;font-size:12px}
 table.rec td.ops{white-space:nowrap;text-align:right}
 table.rec td.ops button{background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;border-radius:6px}
@@ -425,7 +446,10 @@ table.rec td.hl{color:var(--text);font-weight:600}
 
 <!-- Context menu -->
 <div id="ctx">
+  <div class="ctx-path" id="ctx-path"></div>
   <div class="ctx-i" onclick="cOpen()"><span class="ei">🚀</span> 開く</div>
+  <div class="ctx-i" onclick="cCopyPath()" id="ctx-copy"><span class="ei">📋</span> パスをコピー</div>
+  <div class="ctx-i" onclick="cPath()" id="ctx-pathedit"><span class="ei">🔗</span> リンク先を確認・編集</div>
   <div class="ctx-i" onclick="cFav()">★ お気に入り切り替え</div>
   <div class="ctx-i" onclick="cRename()"><span class="ei">✏</span> 名前を変える</div>
   <div class="ctx-i" onclick="cKind()"><span class="ei">🏷</span> 種類を変える</div>
@@ -463,6 +487,34 @@ table.rec td.hl{color:var(--text);font-weight:600}
     <div class="dlg-btns">
       <button class="btn-c" onclick="closeAdd()">キャンセル</button>
       <button class="btn-p" onclick="confirmAdd()">追加</button>
+    </div>
+  </div>
+</div>
+
+<!-- Path dialog（リンク先を確認・コピー・編集） -->
+<div class="overlay" id="path-dlg" style="display:none" onclick="if(event.target===this)closePath()">
+  <div class="dlg" style="max-width:520px;width:92vw">
+    <h3><span class="ei">🔗</span> リンク先</h3>
+    <p id="pi-name" style="font-size:12px;color:var(--muted);margin-bottom:10px;word-break:break-all"></p>
+    <label class="pi-lbl" id="pi-path-lbl">パス</label>
+    <div class="pi-row">
+      <input id="pi-path" type="text" spellcheck="false" oninput="piChanged()"
+             onkeydown="if(event.key==='Enter')savePath()">
+      <button class="mini-btn" onclick="copyText(document.getElementById('pi-path').value)" title="コピー">📋</button>
+      <button class="mini-btn pi-edit" onclick="piBrowse('file')" title="ファイルを選ぶ">📂</button>
+      <button class="mini-btn pi-edit" onclick="piBrowse('folder')" title="フォルダを選ぶ">📁</button>
+    </div>
+    <div id="pi-target-box" style="display:none">
+      <label class="pi-lbl" id="pi-target-lbl">ショートカットのリンク先</label>
+      <div class="pi-row">
+        <input id="pi-target" type="text" readonly spellcheck="false">
+        <button class="mini-btn" onclick="copyText(document.getElementById('pi-target').value)" title="コピー">📋</button>
+      </div>
+    </div>
+    <p class="pi-note" id="pi-note"></p>
+    <div class="dlg-btns">
+      <button class="btn-c" onclick="closePath()">閉じる</button>
+      <button class="btn-p" id="pi-save" onclick="savePath()" disabled>保存</button>
     </div>
   </div>
 </div>
@@ -595,7 +647,12 @@ table.rec td.hl{color:var(--text);font-weight:600}
 <div class="overlay" id="red-dlg" style="display:none" onclick="if(event.target===this)closeRecEdit()">
   <div class="dlg">
     <h3><span class="ei">✏</span> 記録を直す</h3>
-    <p id="red-time" style="font-size:12px;color:var(--muted);margin-bottom:8px"></p>
+    <div class="red-times">
+      <label>開始<input id="red-start" type="time" step="1" oninput="recEditCalc()"></label>
+      <span class="red-sep">〜</span>
+      <label>終了<input id="red-end" type="time" step="1" oninput="recEditCalc()"></label>
+    </div>
+    <p id="red-time" style="font-size:12px;color:var(--muted);margin:-2px 0 9px"></p>
     <input id="red-task" type="text" placeholder="タスク名">
     <input id="red-memo" type="text" placeholder="メモ">
     <div class="dlg-btns">
@@ -885,7 +942,7 @@ async function moveCard(path, refPath, after, toFav){
   }
   const pinChange = (typeof toFav==='boolean' && toFav!==wasPinned);
   if(pinChange) it.pinned = toFav;
-  if(!pinChange && items.map(i=>i.path).join('\n')===before) return;   // 何も変わらない
+  if(!pinChange && items.map(i=>i.path).join('\n')===before){ rerender(); return; }   // 何も変わらない（ドラッグで動かして見せた分も元に戻す）
   rerenderAnimated();
   try{
     const r = JSON.parse(await api().save_order(items.map(i=>i.path),
@@ -987,55 +1044,91 @@ function dragMove(e){
   updateDropTarget();
 }
 
-// 指の下にあるカード／区切りから、落とす場所を決めて目印を出す
+// 指の下にあるカード／区切りに合わせて、つかんだカード（薄く見えている方）をその場所へ
+// 実際に動かして見せる。ほかのカードはスッとよけるので、落としたらどう並ぶかがそのまま見える。
 function updateDropTarget(){
-  const ind = document.getElementById('drop-ind');
   document.querySelectorAll('.drop-sec').forEach(el=>el.classList.remove('drop-sec'));
-  ind.classList.remove('on');
-  drag.target = null;
   const el = document.elementFromPoint(drag.x, drag.y);
-  if(!el || !el.closest('#grid')){ drag.hint.style.display='none'; return; }
+  if(!el || !el.closest('#grid')){ drag.zone=null; dragHint(); return; }   // 一覧の外: いまの並びのまま
   const secEl = el.closest('[data-sec]');
-  let tile = el.closest('.tile');
-  let sec = secEl ? secEl.dataset.sec : null;
-  let ref=null, after=false;
-
+  const tile = el.closest('.tile');
+  drag.zone = null;
+  if(tile===drag.tile || !tile) drag.lastSwap = null;
   if(tile && tile!==drag.tile){
-    const r = tile.getBoundingClientRect();
-    after = drag.x > r.left + r.width/2;
-    ref = tile.dataset.p;
-    sec = tile.closest('[data-sec]')?.dataset.sec || sec;
-    showInd(r, after);
-  } else if(tile===drag.tile){
-    sec = tile.closest('[data-sec]')?.dataset.sec || sec;
+    // さっき入れ替えたカードや、よけている途中のカードの上では動かさない（行ったり来たりしないように）
+    if(tile===drag.lastSwap || tile.classList.contains('flip')){ dragHint(); return; }
+    const box = tile.parentElement;
+    let after;
+    if(drag.tile.parentElement===box){
+      // 同じ区切りの中: つかんだカードが前にあれば後ろへ、後ろにあれば前へ（入れ替わる向き）
+      after = !!(tile.compareDocumentPosition(drag.tile) & Node.DOCUMENT_POSITION_PRECEDING);
+    } else {
+      const r = tile.getBoundingClientRect();
+      after = drag.x > r.left + r.width/2;
+    }
+    if(placeDragTile(box, after ? tile.nextElementSibling : tile)) drag.lastSwap = tile;
   } else if(secEl && secEl.classList.contains('drop-zone')){
     secEl.classList.add('drop-sec');
-  } else if(secEl){
-    // 区切りの空いているところ → その区切りの最後へ
+    drag.zone = secEl.dataset.sec;
+  } else if(secEl && !tile){
+    // 区切りの空いているところ（最後のカードより後ろ）→ その区切りの最後へ
     const tiles=[...secEl.querySelectorAll('.tile')].filter(t=>t!==drag.tile);
-    if(tiles.length){
-      const lt=tiles[tiles.length-1];
-      ref=lt.dataset.p; after=true;
-      showInd(lt.getBoundingClientRect(), true);
-    }
+    const lt=tiles[tiles.length-1];
+    const r = lt ? lt.getBoundingClientRect() : null;
+    if(!lt || drag.y > r.bottom || (drag.y >= r.top && drag.x > r.right)) placeDragTile(secEl, null);
   }
-  if(!sec){ drag.hint.style.display='none'; return; }
+  dragHint();
+}
+
+// いま落としたら、お気に入りに入る／外れるのかを、つかんだカードの上に出す
+function dragHint(){
+  const sec = drag.zone || drag.tile.parentElement?.dataset.sec;
   const toFav = sec==='fav';
-  if(toFav!==drag.fromFav){
-    const box = (secEl && secEl.dataset.sec===sec) ? secEl : document.querySelector(`#grid [data-sec="${sec}"]`);
+  if(sec && toFav!==drag.fromFav){
+    const box = drag.zone ? document.querySelector(`#grid .drop-zone[data-sec="${sec}"]`) : drag.tile.parentElement;
     if(box) box.classList.add('drop-sec');
     drag.hint.textContent = toFav ? '★ お気に入りへ' : 'お気に入りから外す';
     drag.hint.style.display='';
   } else drag.hint.style.display='none';
-  drag.target = {ref, after, toFav};
 }
 
-function showInd(r, after){
-  const ind=document.getElementById('drop-ind');
-  const x = after ? r.right+3 : r.left-7;
-  ind.style.left = x+'px'; ind.style.top = (r.top+4)+'px';
-  ind.style.height = Math.max(20, r.height-8)+'px';
-  ind.classList.add('on');
+// つかんだカードを box の before の前（null なら最後）へ動かす。ほかのカードはアニメーションでよける。
+function placeDragTile(box, before){
+  const t = drag.tile;
+  if(before===t || (t.parentElement===box && t.nextElementSibling===before)) return false;
+  const others=[...document.querySelectorAll('#grid .tile')].filter(x=>x!==t);
+  const old=new Map(others.map(x=>[x, x.getBoundingClientRect()]));
+  box.insertBefore(t, before);
+  const moved=[];
+  others.forEach(x=>{
+    const o=old.get(x), n=x.getBoundingClientRect();
+    const dx=o.left-n.left, dy=o.top-n.top;
+    if(Math.abs(dx)<1 && Math.abs(dy)<1) return;
+    x.style.transition='none';
+    x.style.transform=`translate(${dx}px,${dy}px)`;
+    moved.push(x);
+  });
+  if(moved.length){
+    void document.body.offsetWidth;
+    moved.forEach(x=>{
+      x.classList.add('flip');
+      x.style.transition=''; x.style.transform='';
+      setTimeout(()=>x.classList.remove('flip'), 230);
+    });
+  }
+  return true;
+}
+
+// 落とした場所（つかんだカードがいま置かれている場所）を、隣のカードで表す
+function dropTarget(d){
+  const sec = d.zone || d.tile.parentElement?.dataset.sec;
+  if(!sec) return null;
+  const toFav = sec==='fav';
+  if(d.zone) return {ref:null, after:false, toFav};
+  const prev=d.tile.previousElementSibling, next=d.tile.nextElementSibling;
+  if(prev && prev.classList.contains('tile')) return {ref:prev.dataset.p, after:true, toFav};
+  if(next && next.classList.contains('tile')) return {ref:next.dataset.p, after:false, toFav};
+  return {ref:null, after:false, toFav};
 }
 
 // 上下の端に近づけると一覧がスクロールする
@@ -1070,16 +1163,17 @@ function dragUp(){
   if(!d || !d.started) return;
   suppressClick = true;                       // 落としたときのクリックで開かないように
   setTimeout(()=>{ suppressClick=false; }, 0);
-  const t = d.target;
-  if(!t) return;
+  const t = dropTarget(d);
+  if(!t){ rerender(); return; }
   moveCard(d.path, t.ref, t.after, t.toFav!==d.fromFav ? t.toFav : null);
 }
 
-function dragCancel(){ dragEnd(); }
+// やめたとき（Esc など）は、動かして見せていた並びを元に戻す
+function dragCancel(){ const d=dragEnd(); if(d && d.started) rerender(); }
 document.addEventListener('keydown', e=>{
   if(e.key==='Escape' && drag){
     const d=dragEnd();
-    if(d && d.started){ suppressClick=true; setTimeout(()=>{ suppressClick=false; }, 600); }
+    if(d && d.started){ rerender(); suppressClick=true; setTimeout(()=>{ suppressClick=false; }, 600); }
   }
 });
 document.getElementById('grid').addEventListener('scroll', ()=>{ if(drag && drag.started) updateDropTarget(); });
@@ -1098,6 +1192,10 @@ function showCtx(e, path){
   e.preventDefault(); e.stopPropagation();
   ctxPath=path;
   const c=document.getElementById('ctx');
+  const pe=document.getElementById('ctx-path');
+  pe.textContent=shortPath(path); pe.title=path;
+  document.getElementById('ctx-copy').innerHTML =
+    `<span class="ei">📋</span> ${isUrl(path) ? 'URL' : 'パス'}をコピー`;
   c.classList.add('on');
   const w=c.offsetWidth, h=c.offsetHeight;   // 画面の外にはみ出さないように
   c.style.left=Math.max(4, Math.min(e.clientX, innerWidth-w-4))+'px';
@@ -1106,6 +1204,79 @@ function showCtx(e, path){
 document.addEventListener('click',()=>document.getElementById('ctx').classList.remove('on'));
 
 function cOpen(){ if(ctxPath) openIt(ctxPath); }
+
+// 長いパスは真ん中を「…」にして、頭（ドライブ）とお尻（ファイル名）を見せる
+function shortPath(p){ p=p||''; return p.length>48 ? p.slice(0,16)+'…'+p.slice(-30) : p; }
+
+// クリップボードへ（WebView2 で clipboard が使えないときは、昔ながらの方法で）
+async function copyText(t){
+  if(!t){ toast('⚠ コピーするものがありません'); return false; }
+  let ok=false;
+  try{ await navigator.clipboard.writeText(t); ok=true; }
+  catch(e){
+    const ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{ ok=!!document.execCommand('copy'); }catch(_){ ok=false; }
+    ta.remove();
+  }
+  toast(ok ? '📋 コピーしました: '+shortPath(t)
+           : '⚠ コピーできませんでした。「リンク先を確認・編集」の欄から選んでコピーしてください');
+  return ok;
+}
+function cCopyPath(){ if(ctxPath) copyText(ctxPath); }
+
+// ── リンク先を確認・コピー・編集（追加したアイテムだけ編集できる）
+let piInfo=null;
+async function cPath(){
+  const path=ctxPath; if(!path) return;
+  let r;
+  try{ r=JSON.parse(await api().get_item_info(path)); }catch(e){ toast('⚠ 読めませんでした'); return; }
+  if(!r.ok){ toast('⚠ '+(r.error||'読めませんでした')); return; }
+  piInfo=r;
+  document.getElementById('pi-name').textContent=r.label;
+  document.getElementById('pi-path-lbl').textContent =
+    r.is_url ? 'URL' : (r.source==='custom' ? 'パス（追加したアイテム）' : 'パス（デスクトップのファイル）');
+  const inp=document.getElementById('pi-path');
+  inp.value=r.path; inp.readOnly=!r.editable;
+  document.querySelectorAll('#path-dlg .pi-edit').forEach(b=>b.style.display = r.editable && !r.is_url ? '' : 'none');
+  const tb=document.getElementById('pi-target-box');
+  tb.style.display = r.target ? '' : 'none';
+  document.getElementById('pi-target').value = r.target + (r.args ? ' '+r.args : '');
+  document.getElementById('pi-target-lbl').textContent =
+    r.target_kind==='url' ? 'このショートカットの URL' : 'ショートカットのリンク先';
+  let note='';
+  if(r.editable) note='URL・パスを書きかえて「保存」すると、このカードの開き先が変わります（名前・お気に入り・並び順はそのまま）。';
+  else note='デスクトップにあるファイルなので、ここでは場所を変えられません（確認とコピーだけ）。';
+  if(r.exists===false) note='⚠ いまこの場所にファイルが見つかりません。' + (r.editable ? '正しい場所に書きかえてください。' : '');
+  document.getElementById('pi-note').textContent=note;
+  document.getElementById('pi-save').style.display = r.editable ? '' : 'none';
+  piChanged();
+  show('path-dlg');
+  if(r.editable){ inp.focus(); inp.select(); }
+}
+function piChanged(){
+  const b=document.getElementById('pi-save');
+  b.disabled = !piInfo || !piInfo.editable || document.getElementById('pi-path').value.trim()===piInfo.path;
+}
+async function piBrowse(what){
+  try{
+    const r=JSON.parse(await (what==='folder' ? api().browse_folder() : api().browse_path()));
+    if(r.path){ document.getElementById('pi-path').value=r.path; piChanged(); }
+  }catch(e){}
+}
+function closePath(){ hide('path-dlg'); piInfo=null; }
+async function savePath(){
+  if(!piInfo || !piInfo.editable) return;
+  const old=piInfo.path, val=document.getElementById('pi-path').value;
+  if(val.trim()===old){ closePath(); return; }
+  let r;
+  try{ r=JSON.parse(await api().update_item_path(old, val)); }catch(e){ toast('⚠ 保存できませんでした'); return; }
+  if(!r.ok){ toast('⚠ '+(r.error||'保存できませんでした')); return; }
+  closePath();
+  delete iconCache[old];
+  await loadItems();
+  toast(`✓ 「${r.label}」の開き先を変えました`);
+}
 
 async function cFav(){
   const path=ctxPath; if(!path) return;
@@ -1312,21 +1483,52 @@ async function showRecords(){
 function closeRec(){ hide('rec-dlg'); }
 
 let recEditI=null;
+// 時刻の欄は「HH:MM:SS」。秒を入れない人もいるので「HH:MM」も受ける
+function hmsSec(v){
+  const m=/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec((v||'').trim());
+  return m ? (+m[1])*3600 + (+m[2])*60 + (+(m[3]||0)) : null;
+}
 function editRec(i){
   const r=recRows[i]; if(!r) return;
   recEditI=i;
-  document.getElementById('red-time').textContent=`${r['開始']}〜${r['終了']||''}`;
+  const st=document.getElementById('red-start'), en=document.getElementById('red-end');
+  st.value=r['開始']||'';
+  en.value=r['終了']||'';
+  en.disabled=!!r.running;                 // 計測中は終了を入れられない（停止で決まる）
+  en.title=r.running ? '計測中の記録は、停止すると終了時刻が入ります' : '';
   document.getElementById('red-task').value=r['タスク']||'';
   document.getElementById('red-memo').value=r['メモ']||'';
+  recEditCalc();
   show('red-dlg'); document.getElementById('red-task').focus();
+}
+// 入れた時刻から分を計算して見せる（保存すると記録の分と今日の合計が計算し直される）
+function recEditCalc(){
+  const r=recRows[recEditI]; if(!r) return;
+  const p=document.getElementById('red-time');
+  const a=hmsSec(document.getElementById('red-start').value);
+  const endV=document.getElementById('red-end').value;
+  const b=hmsSec(endV);
+  if(a==null){ p.textContent='開始時刻を入れてください'; p.style.color='var(--red)'; return; }
+  p.style.color='';
+  if(r.running){ p.textContent='計測中（終了は停止したときに入ります）'; return; }
+  if(!endV){ p.textContent=r['終了'] ? '終了時刻を入れてください' : '終了は未入力（未完了のまま）'; if(r['終了']) p.style.color='var(--red)'; return; }
+  if(b==null){ p.textContent='終了時刻の形がおかしいです'; p.style.color='var(--red)'; return; }
+  if(b<a){ p.textContent='終了は開始より後にしてください'; p.style.color='var(--red)'; return; }
+  const m=Math.floor((b-a)/60), old=r['分'];
+  p.textContent=`作業時間 ${m}分` + (old!=='' && old!=null && String(m)!==String(old) ? `（いまは ${old}分）` : '');
 }
 function closeRecEdit(){ hide('red-dlg'); recEditI=null; }
 async function saveRecEdit(){
   const r=recRows[recEditI]; if(!r){ closeRecEdit(); return; }
+  const st=document.getElementById('red-start').value, en=document.getElementById('red-end').value;
   const res=JSON.parse(await api().update_record(r.idx, r['開始'], r['タスク'],
-      document.getElementById('red-task').value, document.getElementById('red-memo').value));
+      document.getElementById('red-task').value, document.getElementById('red-memo').value,
+      hmsSec(st)===hmsSec(r['開始']) ? null : st,                       // 変えていない時刻は送らない
+      (r.running || (hmsSec(en)===hmsSec(r['終了']) && !!en===!!r['終了'])) ? null : en));
   if(!res.ok){ toast('⚠ '+res.error); return; }
-  closeRecEdit(); toast('✓ 記録を直しました'); await showRecords();
+  closeRecEdit();
+  toast(res.warning ? '✓ 直しました（⚠ '+res.warning+'）' : '✓ 記録を直しました');
+  await showRecords(); pollTimer();
 }
 async function delRec(i){
   const r=recRows[i]; if(!r) return;
@@ -1357,9 +1559,9 @@ async function makeNippo(overwrite){
     if(st.state==='error'){ toast('⚠ 日報を作れませんでした: '+(st.error||'')); return; }
     document.getElementById('nip-body').value=st.text||'';
     document.getElementById('nip-info').textContent =
-      (st.fallback ? `⚠ Claude で作れなかったので、記録の要約だけ保存しました（${st.error||''}） ` : '✓ 保存しました: ') + (st.file||'');
+      (st.fallback ? `⚠ Claude で作れなかったので、タスクごとの簡単なまとめで保存しました（${st.error||''}） ` : '✓ 保存しました: ') + (st.file||'');
     show('nip-dlg');
-    toast(st.fallback ? '⚠ 要約だけ保存しました' : '✓ 日報を保存しました');
+    toast(st.fallback ? '⚠ 簡単なまとめで保存しました' : '✓ 日報を保存しました');
   };
   setTimeout(poll, 600);
 }
@@ -1374,6 +1576,7 @@ async function handleUF(action){
   try{
     const r=JSON.parse(await api().handle_unfinished(action));
     if(!r.ok) toast('⚠ '+r.error);
+    else if(r.already) toast('✓ '+r.message);
     else if(action==='close') toast('✓ 未完了の記録を今の時刻で終了しました');
     else if(action==='delete') toast('✓ 未完了の記録を消しました');
   }catch(e){}
