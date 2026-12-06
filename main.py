@@ -1558,12 +1558,11 @@ class LauncherAPI:
         if not new_task:
             return _err("タスク名が空です")
         warning = None
-        # ロックの順番は start_timer / stop_timer と同じ「self._lock → _rec_lock」にそろえたいので、
-        # タイマーの状態は先に写しておき、_rec_lock の中では self._lock を取らない
-        with self._lock:
+        # CSV の書きかえとタイマーの状態の書きかえを 1 つのまとまりにする。
+        # ロックの順番は start_timer / stop_timer と同じ「self._lock → _rec_lock」
+        with self._lock, _rec_lock:
             run_st = (self._timer_start.strftime("%H:%M:%S")
                       if self._timer_on and self._timer_start else None)
-        with _rec_lock:
             rows = read_records()
             e = self._check_row(rows, idx, start, task)
             if e:
@@ -1606,14 +1605,10 @@ class LauncherAPI:
                     warning = "「" + "」「".join(dict.fromkeys(ov)) + "」と時間が重なっています"
                 rows.sort(key=lambda x: x["開始"])     # 時刻を直したら時間順に並べ直す
             _write_all(rows)
-            new_st = r["開始"]
-        if running:
-            with self._lock:
-                if self._timer_on and self._timer_start and \
-                        self._timer_start.strftime("%H:%M:%S") == run_st:
-                    self._timer_task = new_task
-                    self._timer_start = datetime.datetime.combine(datetime.date.today(),
-                                                                  _parse_hms(new_st))
+            if running:                         # CSV と同じロックの中でタイマーも直す（停止と混ざらない）
+                self._timer_task = new_task
+                self._timer_start = datetime.datetime.combine(datetime.date.today(),
+                                                              _parse_hms(r["開始"]))
         res = {"ok": True}
         if warning:
             res["warning"] = warning

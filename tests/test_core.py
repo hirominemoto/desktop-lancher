@@ -1165,6 +1165,31 @@ class TestRecordTimeEdit:
         assert len(r) == 1 and r[0]["開始"] == earlier and int(r[0]["分"]) >= 5
 
 
+    def test_stop_during_start_edit_uses_new_start(self, sandbox, monkeypatch):
+        """計測中の開始を直している最中に停止されても、直した開始で分が計算される（Codex の指摘）"""
+        import threading
+        api = sandbox.api()
+        api.start_timer("計測")
+        st = api._timer_start.strftime("%H:%M:%S")
+        earlier = (api._timer_start - datetime.timedelta(minutes=5)).strftime("%H:%M:%S")
+        if earlier > st:
+            pytest.skip("日付をまたぐ")
+        real_write, th = main._write_all, []
+
+        def slow_write(rows, day=None):
+            if not th:                                  # update_record の書き込みの途中で停止を押す
+                t = threading.Thread(target=api.stop_timer, args=("",))
+                th.append(t)
+                t.start()
+                time.sleep(0.3)
+            real_write(rows, day)
+        monkeypatch.setattr(main, "_write_all", slow_write)
+        assert J(api.update_record(0, st, "計測", "計測", "", earlier, None))["ok"]
+        th[0].join(5)
+        r = main.read_records()
+        assert len(r) == 1 and r[0]["開始"] == earlier and r[0]["終了"] and int(r[0]["分"]) >= 5
+
+
 class TestNippoSummary:
     """日報は記録の羅列ではなく、タスクごとにまとめた文章にする"""
 
