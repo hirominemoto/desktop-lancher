@@ -1100,6 +1100,12 @@ class TestThemes:
 class TestRecordTimeEdit:
     """記録の開始・終了を後から直す → 分と今日の合計が計算し直される"""
 
+    @pytest.fixture(autouse=True)
+    def _late_evening(self, monkeypatch):
+        """「今より後の時刻は入れられない」ので、テストの中の「今」は 23:30 にしておく"""
+        late = datetime.datetime.combine(datetime.date.today(), datetime.time(23, 30))
+        monkeypatch.setattr(main, "_now", lambda: max(late, datetime.datetime.now()))
+
     def _rows(self):
         main._write_all([
             {"開始": "09:00:00", "終了": "10:00:00", "分": "60", "タスク": "A", "メモ": ""},
@@ -1188,6 +1194,73 @@ class TestRecordTimeEdit:
         th[0].join(5)
         r = main.read_records()
         assert len(r) == 1 and r[0]["開始"] == earlier and r[0]["終了"] and int(r[0]["分"]) >= 5
+
+
+class TestRecordEditReviewFixes:
+    """2 回目のレビューの指摘: 計測中との重なり・未来の時刻・止め忘れの案内との食い違い"""
+
+    def test_future_time_rejected(self, sandbox, monkeypatch):
+        monkeypatch.setattr(main, "_now", lambda: datetime.datetime.combine(datetime.date.today(),
+                                                                           datetime.time(12, 0)))
+        main._write_all([{"開始": "09:00:00", "終了": "10:00:00", "分": "60", "タスク": "A", "メモ": ""}])
+        api = sandbox.api()
+        for st, en in [(None, "12:30"), ("12:10", "12:20")]:
+            r = J(api.update_record(0, "09:00:00", "A", "A", "", st, en))
+            assert not r["ok"] and "12:00" in r["error"] and "より後" in r["error"]
+        assert main.read_records()[0]["終了"] == "10:00:00"
+        assert J(api.update_record(0, "09:00:00", "A", "A", "", None, "11:59"))["ok"]
+
+    def test_overlap_with_running_record_warned(self, sandbox, monkeypatch):
+        today = datetime.date.today()
+        monkeypatch.setattr(main, "_now", lambda: datetime.datetime.combine(today, datetime.time(12, 0)))
+        api = sandbox.api()
+        main._write_all([
+            {"開始": "09:00:00", "終了": "", "分": "", "タスク": "計測中の作業", "メモ": ""},
+            {"開始": "08:00:00", "終了": "08:30:00", "分": "30", "タスク": "B", "メモ": ""}])
+        api._timer_on, api._timer_task = True, "計測中の作業"         # 9 時から計測中
+        api._timer_start = datetime.datetime.combine(today, datetime.time(9, 0))
+        r = J(api.update_record(1, "08:00:00", "B", "B", "", None, "10:00"))
+        assert r["ok"] and "計測中の作業" in r.get("warning", "")
+        r = J(api.update_record(0, "08:00:00", "B", "B", "", None, "08:45"))   # 時間順で B が先頭に
+        assert r["ok"] and "warning" not in r
+
+    def _open(self):
+        main._write_all([
+            {"開始": "09:00:00", "終了": "09:30:00", "分": "30", "タスク": "A", "メモ": ""},
+            {"開始": "10:00:00", "終了": "", "分": "", "タスク": "落ちた", "メモ": ""}])
+
+    def test_fixed_unfinished_then_close_does_not_misfire(self, sandbox, monkeypatch):
+        monkeypatch.setattr(main, "_now", lambda: datetime.datetime.combine(datetime.date.today(),
+                                                                           datetime.time(23, 0)))
+        self._open()
+        api = sandbox.api()
+        assert J(api.get_unfinished())["found"]
+        assert J(api.update_record(1, "10:00:00", "落ちた", "落ちた", "", None, "11:00"))["ok"]
+        assert J(api.get_unfinished()) == {"found": False}             # 直したら案内は出ない
+        r = J(api.handle_unfinished("close"))
+        assert r["ok"]
+        assert main.read_records()[1]["終了"] == "11:00:00"           # 直した終了時刻のまま
+
+    def test_unfinished_moved_by_time_edit_still_closes(self, sandbox, monkeypatch):
+        monkeypatch.setattr(main, "_now", lambda: datetime.datetime.combine(datetime.date.today(),
+                                                                           datetime.time(23, 0)))
+        self._open()
+        api = sandbox.api()
+        assert J(api.update_record(0, "09:00:00", "A", "A", "", "10:30", "11:00"))["ok"]   # 並び順が入れかわる
+        assert [r["タスク"] for r in main.read_records()] == ["落ちた", "A"]
+        assert J(api.handle_unfinished("close"))["ok"]
+        r = [x for x in main.read_records() if x["タスク"] == "落ちた"][0]
+        assert r["終了"] != ""
+
+    def test_already_finished_row_reports_instead_of_error(self, sandbox):
+        self._open()
+        api = sandbox.api()
+        rows = main.read_records()
+        rows[1]["終了"], rows[1]["分"] = "10:30:00", "30"
+        main._write_all(rows)                                         # 別の方法で終了が入った
+        r = J(api.handle_unfinished("close"))
+        assert r["ok"] and r["already"] and "そのまま" in r["message"]
+        assert main.read_records()[1]["終了"] == "10:30:00"
 
 
 class TestNippoSummary:

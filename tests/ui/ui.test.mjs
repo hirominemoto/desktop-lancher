@@ -253,6 +253,42 @@ test('ドラッグ中: つかんだカードがその場所へ動いて見える
   assert.deepEqual(await order(a), []);
 }));
 
+test('ドラッグ: お気に入りが 1 枚だけのとき、持ち出してから空いたお気に入りへ戻すと、お気に入りのまま', () => withApp({}, async a => {
+  await a.ready();
+  await a.ctx('経費アプリ', 'お気に入り切り替え');                          // お気に入りを 台帳 の 1 枚だけに
+  await waitFor(() => !a.tile('経費アプリ').classList.contains('fav'), 3000, '1 枚に');
+  const src = a.tile('台帳'), other = a.tile('メモ');
+  rect(src, 0); rect(other, 300);
+  const down = new a.win.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 });
+  src.dispatchEvent(down);
+  if (!a.win.eval('drag')) new a.win.Function('event', src.getAttribute('onpointerdown')).call(src, down);
+  a.win.__hit = other;                                                       // 下の一覧へ持ち出す
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointermove', { bubbles: true, clientX: 320, clientY: 20 }));
+  const fav = a.$('#grid .fav-grid');
+  assert.ok(fav, 'お気に入りの区切りは残っている');
+  assert.equal(fav.querySelectorAll('.tile').length, 0);
+  assert.equal(a.$('.drag-hint').textContent, 'お気に入りから外す');
+  a.win.__hit = fav;                                                         // 空いたお気に入りへ戻す
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointermove', { bubbles: true, clientX: 30, clientY: 30 }));
+  assert.equal(fav.querySelectorAll('.tile').length, 1, '戻せる');
+  a.doc.dispatchEvent(new a.win.MouseEvent('pointerup', { bubbles: true, clientX: 30, clientY: 30 }));
+  a.win.__hit = null;
+  await sleep(400);
+  assert.ok(a.tile('台帳').classList.contains('fav'));
+  assert.ok((await a.br.call('__settings')).pinned.some(p => p.endsWith('台帳.xlsx')), 'お気に入りのまま保存');
+}));
+
+test('コピー: クリップボードが使えないときは「コピーできませんでした」と出す', () => withApp({}, async a => {
+  await a.ready();
+  a.win.navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+  a.doc.execCommand = () => false;
+  await a.ctx('経費アプリ', 'URLをコピー');
+  await waitFor(() => /コピーできませんでした/.test(a.toast()), 2000, '失敗の表示');
+  a.doc.execCommand = () => true;                                            // 昔ながらの方法でコピーできたとき
+  await a.ctx('経費アプリ', 'URLをコピー');
+  await waitFor(() => /コピーしました/.test(a.toast()), 2000, '成功の表示');
+}));
+
 test('右クリック: 左へ / 右へ / 先頭へ / 最後へ', () => withApp({}, async a => {
   await a.ready();
   const sec = () => [...a.doc.querySelectorAll('.main-grid .tile-name')].map(e => e.textContent);

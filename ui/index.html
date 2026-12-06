@@ -237,6 +237,15 @@ body.dragging .tile-menu{display:none !important}
   padding:16px;text-align:center;font-size:12px;color:var(--muted);margin-bottom:8px;
 }
 body.dragging .drop-zone{display:block}
+/* ドラッグでカードを持ち出して区切りが空になっても、高さを残して戻せるようにする */
+body.dragging .fav-grid:empty,body.dragging .main-grid:empty{
+  min-height:84px;border:2px dashed rgba(var(--ac),.4);
+}
+body.dragging .fav-grid:empty::before,body.dragging .main-grid:empty::before{
+  grid-column:1/-1;align-self:center;text-align:center;font-size:12px;color:var(--muted);
+}
+body.dragging .fav-grid:empty::before{content:'★ ここに戻すと お気に入り のまま'}
+body.dragging .main-grid:empty::before{content:'ここに戻すと お気に入り から外れます'}
 .tile.flip{transition:transform .22s ease !important}
 .tile img{-webkit-user-drag:none;pointer-events:none}
 .reorder-hint{font-size:10px;color:var(--muted);margin:8px 0 0;opacity:.8}
@@ -1201,15 +1210,18 @@ function shortPath(p){ p=p||''; return p.length>48 ? p.slice(0,16)+'…'+p.slice
 
 // クリップボードへ（WebView2 で clipboard が使えないときは、昔ながらの方法で）
 async function copyText(t){
-  if(!t){ toast('⚠ コピーするものがありません'); return; }
-  try{ await navigator.clipboard.writeText(t); }
+  if(!t){ toast('⚠ コピーするものがありません'); return false; }
+  let ok=false;
+  try{ await navigator.clipboard.writeText(t); ok=true; }
   catch(e){
     const ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0';
     document.body.appendChild(ta); ta.select();
-    try{ document.execCommand('copy'); }catch(_){}
+    try{ ok=!!document.execCommand('copy'); }catch(_){ ok=false; }
     ta.remove();
   }
-  toast('📋 コピーしました: '+shortPath(t));
+  toast(ok ? '📋 コピーしました: '+shortPath(t)
+           : '⚠ コピーできませんでした。「リンク先を確認・編集」の欄から選んでコピーしてください');
+  return ok;
 }
 function cCopyPath(){ if(ctxPath) copyText(ctxPath); }
 
@@ -1564,6 +1576,7 @@ async function handleUF(action){
   try{
     const r=JSON.parse(await api().handle_unfinished(action));
     if(!r.ok) toast('⚠ '+r.error);
+    else if(r.already) toast('✓ '+r.message);
     else if(action==='close') toast('✓ 未完了の記録を今の時刻で終了しました');
     else if(action==='delete') toast('✓ 未完了の記録を消しました');
   }catch(e){}

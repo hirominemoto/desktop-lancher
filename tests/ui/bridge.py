@@ -121,6 +121,9 @@ class FakeWindow:
     def destroy(self): record("destroy")
 
 
+# 記録の時刻は「今より後」を入れられないので、画面テストの「今」は 23:30 にしておく
+_late = datetime.datetime.combine(datetime.date.today(), datetime.time(23, 30))
+main._now = lambda: max(_late, datetime.datetime.now())
 main.os.startfile = lambda p: record("startfile", p)
 import webbrowser  # noqa: E402
 webbrowser.open = lambda u, *a, **k: record("browser", u)

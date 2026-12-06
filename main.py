@@ -514,10 +514,18 @@ def _parse_hms(s) -> datetime.time | None:
         return None
     return datetime.time(h, m, sec)
 
-def _overlaps(rows: list, i: int) -> list:
-    """rows[i] と時間が重なっている、終わった記録のタスク名。"""
+def _now() -> datetime.datetime:
+    """いまの時刻（テストで差しかえられるように 1 か所にまとめる）。"""
+    return datetime.datetime.now()
+
+def _overlaps(rows: list, i: int, running_start: str | None = None,
+              now: datetime.time | None = None) -> list:
+    """rows[i] と時間が重なっている記録のタスク名。
+    計測中の記録（開始が running_start で終了が空）は、いま（now）まで続いているものとして数える。"""
     def span(r):
         a, b = _parse_hms(r["開始"]), _parse_hms(r["終了"])
+        if a and not b and running_start and r["開始"] == running_start and now:
+            b = now
         return (a, b) if a and b else None
     me = span(rows[i])
     if not me:
@@ -1584,12 +1592,13 @@ class LauncherAPI:
                         return _err("終了時刻の形がおかしいです（例: 17:30）")
                 elif r["終了"]:
                     return _err("終了時刻を入れてください")
-                today = datetime.date.today()
+                now = _now().replace(microsecond=0)
+                today = now.date()
                 st_dt = datetime.datetime.combine(today, st)
                 if et is not None and datetime.datetime.combine(today, et) < st_dt:
                     return _err("終了は開始より後にしてください（日をまたぐ作業は、日ごとに分けて記録してください）")
-                if running and st_dt > datetime.datetime.now():
-                    return _err("計測中の記録の開始を、今より後にはできません")
+                if st_dt > now or (et is not None and datetime.datetime.combine(today, et) > now):
+                    return _err(f"今（{now:%H:%M}）より後の時刻は入れられません")
                 st_s = st.strftime("%H:%M:%S")
                 if st_s != r["開始"] and any(j != idx and x["開始"] == st_s for j, x in enumerate(rows)):
                     return _err(f"開始 {st_s} の記録がもうあります。1 秒でもずらしてください")
@@ -1600,11 +1609,18 @@ class LauncherAPI:
             r["タスク"] = new_task
             r["メモ"] = (new_memo or "").strip() if isinstance(new_memo, str) else ""
             if times_given:
-                ov = _overlaps(rows, idx)
+                ov = _overlaps(rows, idx, run_st, _now().time().replace(microsecond=0))
                 if ov:
                     warning = "「" + "」「".join(dict.fromkeys(ov)) + "」と時間が重なっています"
                 rows.sort(key=lambda x: x["開始"])     # 時刻を直したら時間順に並べ直す
             _write_all(rows)
+            uf = self._uf_rec
+            if uf and uf["開始"] == start and uf["タスク"] == task:   # 起動時の「止め忘れ」の案内もそろえる
+                if r["終了"]:
+                    self._uf_idx = self._uf_rec = None
+                else:
+                    self._uf_rec = dict(r)
+                    self._uf_idx = rows.index(r)
             if running:                         # CSV と同じロックの中でタイマーも直す（停止と混ざらない）
                 self._timer_task = new_task
                 self._timer_start = datetime.datetime.combine(datetime.date.today(),
@@ -1634,19 +1650,26 @@ class LauncherAPI:
         return _j({"found": False})
 
     def handle_unfinished(self, action):
-        """close = 今の時刻で終了 / keep = そのまま残す / delete = 記録を消す"""
+        """close = 今の時刻で終了 / keep = そのまま残す / delete = 記録を消す
+        記録の位置は ✏ で時刻を直すと変わるので、開始とタスクで探し直す。"""
         idx, rec = self._uf_idx, self._uf_rec
         self._uf_idx = self._uf_rec = None
         if idx is None or action not in ("close", "delete"):
             return _j({"ok": True})
         with _rec_lock:
             rows = read_records()
-            if idx >= len(rows) or rows[idx]["開始"] != rec["開始"] or rows[idx]["終了"]:
+            hit = [i for i, r in enumerate(rows)
+                   if r["開始"] == rec["開始"] and r["タスク"] == rec["タスク"]]
+            if not hit:
                 return _err("記録が変わっていたので、何もしませんでした")
+            i = hit[0]
+            if rows[i]["終了"]:
+                return _j({"ok": True, "already": True,
+                           "message": "その記録はもう終了時刻が入っていたので、そのままにしました"})
             if action == "close":
-                close_unfinished(idx)
+                close_unfinished(i)
             else:
-                rows.pop(idx)
+                rows.pop(i)
                 _write_all(rows)
         return _j({"ok": True})
 
