@@ -23,3 +23,6 @@ desktop.ini
 # テスト
 tests/ui/node_modules/
 .pytest_cache/
+
+# 更新の控え（前の版のプログラム。ランチャーの更新ボタンが作る）
+更新の控え/

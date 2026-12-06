@@ -13,9 +13,12 @@
   * 画面のスレッドで重い処理・待ち合わせをしない。外部コマンドには必ず timeout。
 """
 
-import sys, os, io, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket, time
+import sys, os, io, re, json, csv, base64, ctypes, datetime, threading, subprocess, shutil, socket, time
 from pathlib import Path
 from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import updater                     # 最新版への更新（同じフォルダの updater.py）
 
 _T0 = time.perf_counter()          # 起動からの経過時間（ログ用）
 
@@ -756,10 +759,11 @@ class SingleInstance:
     """多重起動防止。acquire() は 'primary' / 'notified' / 'stale' を返す。"""
 
     def __init__(self, port: int = SINGLETON_PORT, mutex_name: str = MUTEX_NAME,
-                 on_show=None, pid_file: Path | None = None):
+                 on_show=None, pid_file: Path | None = None, on_quit=None):
         self.port       = port
         self.mutex_name = mutex_name
         self.on_show    = on_show
+        self.on_quit    = on_quit
         self.pid_file   = pid_file if pid_file is not None else PID_FILE
         self._mutex     = None
         self._srv: socket.socket | None = None
@@ -842,6 +846,10 @@ class SingleInstance:
                         conn.sendall(b"ok" if done.wait(3) else b"busy")
                     elif msg == b"ping":
                         conn.sendall(b"ok")
+                    elif msg == b"quit" and self.on_quit:
+                        # 「ランチャーを更新.bat」から更新するとき、動いているランチャーに終わってもらう。
+                        # 作業タイマーが動いているときは断る（記録を勝手に止めない）
+                        conn.sendall(b"ok" if self.on_quit() else b"busy")
             except Exception:
                 continue
 
@@ -1148,6 +1156,14 @@ def _quit_app(api, reason: str = ""):
         except Exception as e:
             _log(f"destroy failed: {e}")
 
+def _quit_for_updater(api) -> bool:
+    """更新係からの「終わって」。作業タイマーが動いていたら断る。"""
+    if api._timer_on:
+        _log("updater asked to quit, but the work timer is running: refused")
+        return False
+    threading.Thread(target=_quit_app, args=(api, "updater"), daemon=True).start()
+    return True
+
 def _cleanup(api):
     """ウィンドウ以外の後片付け。"""
     if api._timer_on:
@@ -1179,6 +1195,30 @@ def _j(obj) -> str:
 
 def _err(msg: str) -> str:
     return _j({"ok": False, "error": msg})
+
+
+# ── 更新 ──────────────────────────────────────────────────────────────────────
+def _update_info() -> dict:
+    st = updater._read_json(DATA_DIR / "update_state.json", {}) or {}
+    backups = updater.list_backups(APP_DIR)
+    return {"sha": st.get("sha"), "installed": (st.get("installed") or "")[:16].replace("T", " "),
+            "can_rollback": bool(backups),
+            "backup_date": backups[0].name[:16].replace("_", " ") if backups else ""}
+
+def _mark_update_ready(error=None):
+    """更新係が新しい版を起動したとき、「画面の準備ができた」（または失敗した）と知らせる。"""
+    p = DATA_DIR / "update_pending.json"
+    try:
+        st = updater._read_json(p)
+        if st and st.get("token") and not st.get("ok") and not st.get("error"):
+            if error:
+                updater._write_json(p, {**st, "error": str(error)[:300]})
+                _log(f"update: ui init failed: {error}")
+            else:
+                updater._write_json(p, {**st, "ok": True})
+                _log("update: marked ui ready")
+    except Exception as e:
+        _log(f"mark update ready failed: {e}")
 
 
 # ── 画面から呼ぶ関数（JS API） ────────────────────────────────────────────────
@@ -1225,6 +1265,7 @@ class LauncherAPI:
         """画面の初期化が終わったら JS から呼ばれる（起動時間の記録）。"""
         self._ui_ready.set()
         _stage(f"ui ready {json.dumps(info, ensure_ascii=False) if info else ''}".strip())
+        _mark_update_ready((info or {}).get("error") if isinstance(info, dict) else None)
         return "ok"
 
     # ── アイテム ──────────────────────────────────────────────────────────────
@@ -1776,6 +1817,63 @@ class LauncherAPI:
         threading.Thread(target=_quit_app, args=(self, "ui"), daemon=True).start()
         return "ok"
 
+    # ── 更新 ──────────────────────────────────────────────────────────────────
+    def get_update_info(self):
+        """いま入っている版と、前の版に戻せるか。"""
+        return _j(_update_info())
+
+    def check_update(self):
+        """GitHub に新しい版があるか確かめる（数秒かかる）。"""
+        info = _update_info()
+        try:
+            latest = updater.fetch_latest(timeout=10)
+        except Exception as e:
+            _log(f"update check failed: {e}")
+            return _j({**info, "ok": False,
+                       "error": "最新版を確かめられませんでした（インターネットにつながっているか確かめてください）"})
+        self._latest = latest
+        lines = [l for l in latest["message"].splitlines() if l.strip()]
+        return _j({**info, "ok": True,
+                   "latest_sha": latest["sha"], "latest_date": latest["date"][:10],
+                   "latest_about": lines[0] if lines else "",
+                   "available": latest["sha"] != info.get("sha")})
+
+    def start_update(self, sha=None):
+        """更新係（updater.py）を起動して、ランチャーは終わる。更新係が入れ替えて開き直す。"""
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+            return _err("先に「更新を確認」を押してください")
+        return self._spawn_updater(["--sha", sha], "update")
+
+    def start_rollback(self):
+        if not updater.list_backups(APP_DIR):
+            return _err("戻せる前の版がありません")
+        return self._spawn_updater(["--rollback"], "rollback")
+
+    def _spawn_updater(self, args, reason):
+        if self._timer_on:
+            return _err("作業タイマーが動いています。止めてから更新してください")
+        try:
+            subprocess.Popen([updater._pythonw(), str(APP_DIR / "updater.py"),
+                              "--wait-pid", str(os.getpid()), *args],
+                             cwd=str(APP_DIR), close_fds=True,
+                             creationflags=0x00000008 | 0x00000200)   # 切り離して動かす
+        except Exception as e:
+            _log(f"updater spawn failed: {e}")
+            return _err(f"更新を始められませんでした: {e}")
+        _log(f"updater started ({reason}) {args}")
+        threading.Timer(0.5, _quit_app, args=(self, reason)).start()
+        return _j({"ok": True})
+
+    def get_update_result(self):
+        """前回の更新の結果（一度だけ返す）。"""
+        r = updater._read_json(DATA_DIR / "update_result.json")
+        if r:
+            try:
+                (DATA_DIR / "update_result.json").unlink()
+            except Exception:
+                pass
+        return _j(r or {})
+
 
 # ── ホットキー ────────────────────────────────────────────────────────────────
 def _run_hotkey(api):
@@ -1839,7 +1937,8 @@ def main():
     api = LauncherAPI()
     _stage("settings loaded")
 
-    inst = SingleInstance(on_show=lambda: _show_window(api))
+    inst = SingleInstance(on_show=lambda: _show_window(api),
+                          on_quit=lambda: _quit_for_updater(api))
     state = inst.acquire()
     if state == "notified":
         _log("already running: brought existing window forward, exiting")

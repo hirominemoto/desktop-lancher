@@ -128,7 +128,24 @@ main.os.startfile = lambda p: record("startfile", p)
 import webbrowser  # noqa: E402
 webbrowser.open = lambda u, *a, **k: record("browser", u)
 subprocess.run = fake_run
-subprocess.Popen = mock.Mock(side_effect=AssertionError("Popen not allowed in UI tests"))
+def fake_popen(args, *a, **k):
+    if any(str(x).endswith("updater.py") for x in args):     # 更新係の起動は記録だけ
+        record("updater", *args[2:])
+        return mock.Mock(pid=4242)
+    raise AssertionError("Popen not allowed in UI tests")
+
+
+subprocess.Popen = fake_popen
+cfg["latest"] = {"sha": "0123abcd", "date": "2026-12-07T01:00:00Z", "message": "更新ボタンを追加\n\n本文"}
+
+
+def fake_fetch_latest(timeout=10):
+    if cfg["latest"] is None:
+        raise OSError("offline (test)")
+    return cfg["latest"]
+
+
+main.updater.fetch_latest = fake_fetch_latest
 main._create_lnk = fake_lnk
 main._msgbox = lambda *a: record("msgbox", *a) or 7
 main._run_hotkey = fake_hotkey
