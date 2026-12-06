@@ -1092,3 +1092,169 @@ class TestThemes:
         assert "@import" not in t and "<link" not in t and "src=" not in t
         assert t.count("<script>") == 1 and t.count("</script>") == 1
         assert t.count("<style>") == 1 and t.count("</style>") == 1
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  G. 改善（記録の時刻を直す・まとめた日報・リンク先の確認と編集）
+# ══════════════════════════════════════════════════════════════════════════════
+class TestRecordTimeEdit:
+    """記録の開始・終了を後から直す → 分と今日の合計が計算し直される"""
+
+    def _rows(self):
+        main._write_all([
+            {"開始": "09:00:00", "終了": "10:00:00", "分": "60", "タスク": "A", "メモ": ""},
+            {"開始": "10:00:00", "終了": "10:30:00", "分": "30", "タスク": "B", "メモ": "x"}])
+
+    def test_change_start_and_end_recalculates(self, sandbox):
+        self._rows()
+        api = sandbox.api()
+        assert J(api.update_record(0, "09:00:00", "A", "A", "", "08:15", "09:45:30")) == {"ok": True}
+        r = main.read_records()[0]
+        assert (r["開始"], r["終了"], r["分"]) == ("08:15:00", "09:45:30", "90")
+        assert main.daily_total_minutes() == 120
+        assert J(api.get_timer_state())["total"] == 120
+        assert J(api.get_today_records())["totals"] == [["A", 90], ["B", 30]]
+
+    def test_only_end_changes(self, sandbox):
+        self._rows()
+        assert J(sandbox.api().update_record(1, "10:00:00", "B", "B", "x", None, "11:10"))["ok"]
+        assert main.read_records()[1]["分"] == "70"
+
+    def test_without_times_keeps_times(self, sandbox):
+        self._rows()
+        assert J(sandbox.api().update_record(1, "10:00:00", "B", "B2", "x"))["ok"]
+        r = main.read_records()[1]
+        assert (r["開始"], r["終了"], r["分"]) == ("10:00:00", "10:30:00", "30")
+
+    @pytest.mark.parametrize("st,en,msg", [
+        ("10:00", "09:00", "開始より後"), ("25:00", None, "開始時刻"), ("9時", None, "開始時刻"),
+        (None, "aa", "終了時刻"), (None, "", "終了時刻を入れて"), ("10:00", None, "もうあります")])
+    def test_bad_times_rejected_and_nothing_changes(self, sandbox, st, en, msg):
+        self._rows()
+        before = main.read_records()
+        r = J(sandbox.api().update_record(0, "09:00:00", "A", "A", "", st, en))
+        assert not r["ok"] and msg in r["error"]
+        assert main.read_records() == before
+
+    def test_rows_resorted_and_overlap_warned(self, sandbox):
+        self._rows()
+        r = J(sandbox.api().update_record(1, "10:00:00", "B", "B", "x", "08:30", "09:15"))
+        assert r["ok"] and "A" in r["warning"]
+        assert [x["タスク"] for x in main.read_records()] == ["B", "A"]
+
+    def test_unfinished_row_can_be_closed_with_end(self, sandbox):
+        main._write_all([{"開始": "09:00:00", "終了": "", "分": "", "タスク": "落ちた", "メモ": ""}])
+        api = sandbox.api()
+        assert J(api.update_record(0, "09:00:00", "落ちた", "落ちた", "", None, "11:00"))["ok"]
+        r = main.read_records()[0]
+        assert (r["終了"], r["分"]) == ("11:00:00", "120")
+        assert main.find_unfinished() == (None, None)
+
+    def test_running_row_start_moves_timer(self, sandbox):
+        api = sandbox.api()
+        api.start_timer("計測")
+        st = api._timer_start.strftime("%H:%M:%S")
+        earlier = (api._timer_start - datetime.timedelta(minutes=5)).strftime("%H:%M:%S")
+        if earlier > st:                                   # 0 時すぎに走ったときは試さない
+            pytest.skip("日付をまたぐ")
+        assert not J(api.update_record(0, st, "計測", "計測", "", None, "23:59"))["ok"]   # 終了は入れられない
+        assert J(api.update_record(0, st, "計測", "計測", "", earlier, None))["ok"]
+        assert J(api.get_timer_state())["elapsed"] >= 300
+        api.stop_timer("")
+        r = main.read_records()
+        assert len(r) == 1 and r[0]["開始"] == earlier and int(r[0]["分"]) >= 5
+
+
+class TestNippoSummary:
+    """日報は記録の羅列ではなく、タスクごとにまとめた文章にする"""
+
+    RECS = [
+        {"開始": "09:00:00", "終了": "10:30:00", "分": "90", "タスク": "企画書", "メモ": "構成案"},
+        {"開始": "10:30:00", "終了": "11:00:00", "分": "30", "タスク": "メール", "メモ": ""},
+        {"開始": "13:00:00", "終了": "14:00:00", "分": "60", "タスク": "企画書", "メモ": "意見を反映"}]
+
+    def test_groups(self):
+        g = main._task_groups(self.RECS)
+        assert [x["task"] for x in g] == ["企画書", "メール"]
+        assert g[0]["minutes"] == 150 and g[0]["count"] == 2 and g[0]["memos"] == ["構成案", "意見を反映"]
+
+    def test_prompt_asks_for_prose_grouped(self):
+        p = main._nippo_prompt(self.RECS, "2026-12-06")
+        assert "企画書" in p and "合計150分" in p and "構成案 / 意見を反映" in p
+        assert "まとまり" in p and "文章" in p and "想像で足さない" in p
+        assert p.count("企画書") == 1                       # 同じタスクは 1 行にまとめて渡す
+
+    def test_claude_output_without_timeline(self, sandbox, claude):
+        out = sandbox.nippo / "x.md"
+        res = main.make_nippo_file(main.read_records(), out, "2026-12-06")
+        text = out.read_text(encoding="utf-8")
+        assert not res["fallback"] and "今日は企画書を進めました。" in text
+        assert "企画書: 90分" in text and "合計: 90分" in text
+        assert "09:00:00〜" not in text and "タイムライン" not in text
+
+    def test_fallback_is_grouped_sentences(self, sandbox, tmp_path):
+        out = tmp_path / "n.md"
+        res = main.make_nippo_file(self.RECS, out, "2026-12-06")
+        text = out.read_text(encoding="utf-8")
+        assert res["fallback"]
+        assert "### 企画書（2時間30分）" in text and "2回に分けて作業" in text and "構成案／意見を反映" in text
+        assert "今日は「企画書」、「メール」に取り組みました（合計3時間）" in text
+        assert "09:00" not in text
+
+    def test_no_records_does_not_call_claude(self, sandbox, claude, tmp_path):
+        res = main.make_nippo_file([], tmp_path / "n.md", "2026-12-06")
+        sandbox.run.assert_not_called()
+        assert res["fallback"] and "記録はありません" in res["text"]
+
+
+class TestItemPathInfo:
+    """右クリック → リンク先を確認・コピー・編集"""
+
+    def test_custom_item_info_and_edit_keeps_fav_order_kind(self, sandbox, tmp_path):
+        a = make(tmp_path / "ほか" / "旧.xlsx")
+        b = make(tmp_path / "ほか" / "新しい台帳.xlsx")
+        api = sandbox.api()
+        assert J(api.add_custom_item("", str(a), "file"))["ok"]
+        api.toggle_favorite(str(a))
+        api.save_order(["https://x.example/", str(a)])
+        info = J(api.get_item_info(str(a)))
+        assert info["editable"] and info["source"] == "custom" and info["path"] == str(a) and info["exists"] is not False
+        r = J(api.update_item_path(str(a), f'"{b}"'))           # 引用符つきで貼っても OK
+        assert r["ok"] and r["path"] == str(b) and r["label"] == "新しい台帳"
+        s = json.loads(sandbox.settings.read_text(encoding="utf-8"))
+        assert [i["path"] for i in s["custom_items"]] == [str(b)]
+        assert s["pinned"] == [str(b)] and s["order"] == ["https://x.example/", str(b)] and s["kinds"] == {str(b): "file"}
+
+    def test_renamed_label_is_kept_and_url_edit(self, sandbox):
+        api = sandbox.api()
+        api.add_custom_item("経費", "https://old.example/", None)
+        r = J(api.update_item_path("https://old.example/", "https://new.example/app"))
+        assert r["ok"] and r["label"] == "経費"
+        assert J(api.get_item_info("https://new.example/app"))["is_url"]
+
+    def test_edit_rejects_missing_duplicate_and_desktop(self, sandbox, tmp_path):
+        d = make(sandbox.desk / "デスク.txt")
+        a = make(tmp_path / "a.txt")
+        api = sandbox.api()
+        api.add_custom_item("", str(a), None)
+        api.add_custom_item("", "https://dup.example/", None)
+        assert "見つかりません" in J(api.update_item_path(str(a), str(tmp_path / "無い.txt")))["error"]
+        assert "もう別のカード" in J(api.update_item_path(str(a), "https://dup.example/"))["error"]
+        assert "デスクトップにある" in J(api.update_item_path(str(a), str(d)))["error"]
+        assert "変えられません" in J(api.update_item_path(str(d), str(a)))["error"]
+        assert not J(api.update_item_path(str(a), "  "))["ok"]
+        info = J(api.get_item_info(str(d)))
+        assert info["source"] == "desktop" and not info["editable"]
+
+    def test_url_shortcut_target_shown(self, sandbox, monkeypatch):
+        monkeypatch.setattr(main, "_is_local_path", lambda p: True)      # テストの一時フォルダは C:\ でないことがある
+        u = make(sandbox.desk / "ポータル.url", b"[InternetShortcut]\r\nURL=https://portal.example/top\r\n")
+        info = J(sandbox.api().get_item_info(str(u)))
+        assert info["target_kind"] == "url" and info["target"] == "https://portal.example/top"
+
+    def test_lnk_target_shown(self, sandbox, monkeypatch):
+        l = make(sandbox.desk / "アプリ.lnk")
+        monkeypatch.setattr(main, "_read_lnks", lambda ps: [{"path": ps[0], "target": r"C:\Apps\a.exe", "args": "--x"}])
+        monkeypatch.setattr(main, "_is_local_path", lambda p: True)
+        info = J(sandbox.api().get_item_info(str(l)))
+        assert info["target_kind"] == "lnk" and info["target"] == r"C:\Apps\a.exe" and info["args"] == "--x"

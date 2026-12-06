@@ -148,6 +148,8 @@ def special(method, args):
         return json.loads(main.SETTINGS.read_text(encoding="utf-8"))
     if method == "__records":
         return main.read_records()
+    if method == "__write_records":
+        main._write_all(args[0]); return True
     if method == "__info":
         return {"tmp": str(TMP), "desk": str(DESK), "pub": str(PUB), "other": str(TMP / "ほか"),
                 "nippo": str(main.nippo_path()), "startup_lnk": str(main.STARTUP_DIR / main.LNK_NAME),

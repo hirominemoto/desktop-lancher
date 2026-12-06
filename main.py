@@ -128,6 +128,20 @@ def _default_label(path: str) -> str:
     p = Path(path)
     return (p.stem if p.suffix else p.name) or path
 
+def _read_url_file(path: str) -> str:
+    """インターネットショートカット（.url）の URL= を読む。"""
+    raw = Path(path).read_bytes()[:65536]
+    for enc in ("utf-8-sig", "cp932", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    for line in text.splitlines():
+        if line.strip().lower().startswith("url="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
 def _is_local_path(path: str) -> bool:
     """ドライブ文字つきのパス（ネットワークの \\\\server は stat しない＝待たされない）。"""
     return len(path) >= 3 and path[1:3] == ":\\"
@@ -488,6 +502,29 @@ def append_start_record(task: str, start: datetime.datetime | None = None):
 def _minutes(start: datetime.datetime, end: datetime.datetime) -> str:
     return str(max(0, int((end - start).total_seconds() // 60)))
 
+def _parse_hms(s) -> datetime.time | None:
+    """「9:05」「09:05:30」などの時刻を読む。読めなければ None。"""
+    if not isinstance(s, str):
+        return None
+    parts = s.strip().replace("：", ":").split(":")
+    if len(parts) not in (2, 3) or not all(p.isdigit() and len(p) <= 2 for p in parts):
+        return None
+    h, m, sec = int(parts[0]), int(parts[1]), int(parts[2]) if len(parts) == 3 else 0
+    if not (0 <= h < 24 and 0 <= m < 60 and 0 <= sec < 60):
+        return None
+    return datetime.time(h, m, sec)
+
+def _overlaps(rows: list, i: int) -> list:
+    """rows[i] と時間が重なっている、終わった記録のタスク名。"""
+    def span(r):
+        a, b = _parse_hms(r["開始"]), _parse_hms(r["終了"])
+        return (a, b) if a and b else None
+    me = span(rows[i])
+    if not me:
+        return []
+    return [r["タスク"] for j, r in enumerate(rows)
+            if j != i and (o := span(r)) and o[0] < me[1] and me[0] < o[1]]
+
 def finish_record(task: str, start: datetime.datetime, end: datetime.datetime, memo: str = ""):
     """開始時刻が同じ未完了の行を仕上げる（タスク名を途中で直しても見つかる）。"""
     day = start.date()
@@ -588,18 +625,101 @@ def _run_claude(prompt: str):
         return r.stdout.strip(), None
     return None, ((r.stderr or "").strip()[:200] or f"終了コード {r.returncode}")
 
+def _task_groups(records: list) -> list:
+    """記録をタスクごとにまとめる（最初に出てきた順）。
+    [{"task", "minutes", "count", "spans": ["09:00〜10:30", ...], "memos": [...], "running"}]"""
+    groups: dict = {}
+    for r in sorted(records, key=lambda x: x.get("開始", "")):
+        t = (r.get("タスク") or "").strip() or "（名前なし）"
+        g = groups.setdefault(t, {"task": t, "minutes": 0, "count": 0, "spans": [],
+                                  "memos": [], "running": False})
+        try:
+            g["minutes"] += int(r.get("分") or 0)
+        except ValueError:
+            pass
+        g["count"] += 1
+        st, en = (r.get("開始") or "")[:5], (r.get("終了") or "")[:5]
+        g["spans"].append(f"{st}〜{en or '（進行中）'}")
+        if not en:
+            g["running"] = True
+        memo = (r.get("メモ") or "").strip()
+        if memo and memo not in g["memos"]:
+            g["memos"].append(memo)
+    return list(groups.values())
+
+def _fmt_min(m: int) -> str:
+    h, mm = divmod(int(m), 60)
+    return f"{h}時間{mm}分" if h and mm else f"{h}時間" if h else f"{mm}分"
+
+def _nippo_prompt(records: list, day: str) -> str:
+    """claude に渡す依頼文。記録はタスクごとにまとめて渡し、「文章で」書いてもらう。"""
+    lines = []
+    for g in _task_groups(records):
+        lines.append(f"- タスク「{g['task']}」 合計{g['minutes']}分（{g['count']}回: {'、'.join(g['spans'])}）"
+                     + (f" メモ: {' / '.join(g['memos'])}" if g["memos"] else "")
+                     + ("（まだ作業中）" if g["running"] else ""))
+    total = sum(g["minutes"] for g in _task_groups(records))
+    return (
+        f"あなたは日報を書くアシスタントです。以下は{day}の作業記録です（タスクごとにまとめ済み、合計{total}分）。\n\n"
+        + "\n".join(lines) + "\n\n"
+        "この記録から、上司や同僚が読んで「今日何をしたのか」がひと目で伝わる日報を、日本語で書いてください。\n"
+        "書き方:\n"
+        "- 記録を時刻順に並べ直すのではなく、関連する作業（同じ案件・同じ目的・似た名前のタスクなど）を"
+        "2〜5 個ほどのまとまりにまとめる\n"
+        "- まとまりごとに、何のために何をして、どこまで進んだのかを 1〜3 文の自然な文章で書く。"
+        "メモの内容は文章に織り込む。かかった時間はまとまりの見出しに「（約1時間30分）」のように添える\n"
+        "- 開始・終了の時刻や「09:00〜」のような羅列、記録の表はそのまま書き写さない\n"
+        "- 記録やメモに無いこと（成果・数字・相手の名前・感想など）は想像で足さない。分からないことは書かない\n"
+        "- 出力は Markdown の本文だけ。前置きやあいさつ、「以下が日報です」などは書かない\n\n"
+        "形:\n"
+        "## 今日のまとめ\n（今日の仕事の全体を 2〜3 文で）\n\n"
+        "## 取り組んだこと\n### （まとまりの名前）（約○時間○分）\n（文章）\n\n"
+        "## 次にやること\n（メモから次の作業が読み取れるときだけ。無ければこの見出しごと省く）"
+    )
+
+def _fallback_nippo_body(records: list) -> str:
+    """claude が使えないときの本文。タスクごとにまとめて、短い文章にする。"""
+    groups = _task_groups(records)
+    if not groups:
+        return "## 取り組んだこと\n記録はありません。"
+    total = sum(g["minutes"] for g in groups)
+    names = "、".join(f"「{g['task']}」" for g in groups[:4]) + ("など" if len(groups) > 4 else "")
+    out = ["## 今日のまとめ",
+           f"今日は{names}に取り組みました（合計{_fmt_min(total)}）。", "", "## 取り組んだこと"]
+    for g in groups:
+        if g["running"] and not g["minutes"]:
+            sent = f"「{g['task']}」を進めています（作業中）。"
+        else:
+            sent = f"「{g['task']}」に{_fmt_min(g['minutes'])}取り組みました"
+            sent += f"（{g['count']}回に分けて作業）。" if g["count"] > 1 else "。"
+            if g["running"]:
+                sent += "この作業はまだ続いています。"
+        if g["memos"]:
+            sent += "主な内容: " + "／".join(m.rstrip("。") for m in g["memos"]) + "。"
+        out += [f"### {g['task']}（{_fmt_min(g['minutes'])}）", sent, ""]
+    return "\n".join(out).rstrip()
+
+def _nippo_totals(records: list) -> str:
+    """日報の最後に付ける、タスク別の時間（参考）。"""
+    lines = ["## 参考: タスク別の作業時間"]
+    tt = task_totals(records)
+    if not tt:
+        lines.append("- （記録なし）")
+    for t, m in tt:
+        lines.append(f"- {t}: {m}分")
+    lines.append(f"- 合計: {sum(m for _, m in tt)}分")
+    return "\n".join(lines)
+
 def make_nippo_file(records: list, out: Path, day: str | None = None) -> dict:
-    """日報を作って保存する。claude が失敗したら記録の要約だけを保存する。"""
+    """日報を作って保存する。記録の羅列ではなく、関連する作業をまとめた文章にする。
+    claude が失敗したら、タスクごとにまとめた簡単な文章で保存する。"""
     day = day or str(datetime.date.today())
-    summary = _build_nippo_text(records, day)
-    prompt = (f"以下は{day}の作業記録です。\n\n{summary}\n\n"
-              "この記録を元に、簡潔な日本語の日報を書いてください。"
-              "今日の作業内容・成果・課題をまとめてください。")
-    text, err = _run_claude(prompt)
+    text, err = _run_claude(_nippo_prompt(records, day)) if records else (None, "記録がありません")
     if text:
-        content = f"# {day} 日報\n\n{text}\n\n---\n\n{summary}\n"
+        content = f"# {day} 日報\n\n{text}\n\n---\n\n{_nippo_totals(records)}\n"
     else:
-        content = f"{summary}\n\n---\n*(Claude AI による生成失敗: {err})*\n"
+        content = (f"# {day} 日報\n\n{_fallback_nippo_body(records)}\n\n---\n\n{_nippo_totals(records)}\n\n"
+                   f"*(Claude AI による生成失敗: {err})*\n")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(content, encoding="utf-8")
     return {"text": content, "file": str(out), "fallback": not text, "error": err}
@@ -1276,6 +1396,73 @@ class LauncherAPI:
         _log(f"remove_item {kind}: {path}")
         return _j({"ok": True, "kind": kind})
 
+    # ── リンク先（右クリック →「リンク先を確認・編集」） ──────────────────────
+    def get_item_info(self, path):
+        """カードに登録されている URL・パスと、ショートカットならそのリンク先を返す。
+        追加したアイテムだけが編集できる（デスクトップのものはファイルそのものなので変えない）。"""
+        if not isinstance(path, str) or not path:
+            return _err("カードが見つかりません")
+        with self._lock:
+            s = self._settings
+            custom = next((i for i in s["custom_items"] if i["path"] == path), None)
+            label = custom["label"] if custom else (s["labels"].get(path) or _default_label(path))
+        is_url = _is_url(path)
+        info = {"ok": True, "path": path, "label": label, "is_url": is_url,
+                "source": "custom" if custom else "desktop", "editable": bool(custom),
+                "exists": True if is_url else (os.path.exists(path) if _is_local_path(path) else None),
+                "target": "", "target_kind": "", "args": ""}
+        ext = "" if is_url else Path(path).suffix.lower()
+        try:
+            if ext == ".url" and info["exists"]:
+                info["target"], info["target_kind"] = _read_url_file(path), "url"
+            elif ext == ".lnk" and info["exists"]:
+                lnk = (_read_lnks([path]) or [{}])[0]
+                info["target"], info["args"] = lnk.get("target") or "", lnk.get("args") or ""
+                info["target_kind"] = "lnk"
+        except Exception as e:
+            _log(f"get_item_info target failed: {e}")
+        return _j(info)
+
+    def update_item_path(self, path, new_path):
+        """追加したアイテムの URL・パスを変える。お気に入り・並び・種類はそのまま引き継ぐ。"""
+        if not isinstance(path, str) or not path:
+            return _err("カードが見つかりません")
+        new = _clean_path(new_path if isinstance(new_path, str) else "")
+        if not new:
+            return _err("パスまたは URL を入れてください")
+        if new == path:
+            return _j({"ok": True, "path": path, "changed": False})
+        if not _is_url(new) and not os.path.exists(new):
+            return _err(f"見つかりません:\n{new}")
+        with self._lock:
+            s = self._settings
+            item = next((i for i in s["custom_items"] if i["path"] == path), None)
+            if not item:
+                return _err("デスクトップのアイテムは、ここでは場所を変えられません")
+            if any(i is not item and _same_path(i["path"], new) for i in s["custom_items"]):
+                return _err("その URL・パスは、もう別のカードで追加されています")
+        if not _same_path(path, new) and any(_same_path(d["path"], new) for d in get_desktop_items()):
+            return _err("デスクトップにあるので、もう一覧に出ています")
+        with self._lock:
+            s = self._settings
+            item = next((i for i in s["custom_items"] if i["path"] == path), None)
+            if not item:
+                return _err("カードが見つかりません")
+            if item.get("label") == _default_label(path):    # 名前を変えていなければ新しい名前に
+                item["label"] = _default_label(new)
+            item["path"] = new
+            item.pop("is_dir", None)
+            s["pinned"] = [new if p == path else p for p in s["pinned"]]
+            s["order"]  = [new if p == path else p for p in s["order"]]
+            if path in s["kinds"]:
+                s["kinds"][new] = s["kinds"].pop(path)
+            e = self._save()
+            label = item["label"]
+        if e:
+            return _err(e)
+        _log(f"update_item_path: {path} -> {new}")
+        return _j({"ok": True, "path": new, "label": label, "changed": True})
+
     def get_hidden_items(self):
         with self._lock:
             hidden = list(self._settings["hidden_desktop"])
@@ -1363,23 +1550,74 @@ class LauncherAPI:
             return "記録が変わっています。記録を開き直してください"
         return None
 
-    def update_record(self, idx, start, task, new_task, new_memo):
-        """記録のタスク名・メモを直す（idx と 開始・タスクで同じ行か確かめる）。"""
+    def update_record(self, idx, start, task, new_task, new_memo, new_start=None, new_end=None):
+        """記録を直す（idx と 開始・タスクで同じ行か確かめる）。
+        new_start / new_end を渡すと時刻も直し、分を計算し直す（None ならそのまま）。
+        合計はいつも記録から数え直すので、ここで分を直せば合計も合う。"""
         new_task = (new_task or "").strip() if isinstance(new_task, str) else ""
         if not new_task:
             return _err("タスク名が空です")
+        warning = None
+        # ロックの順番は start_timer / stop_timer と同じ「self._lock → _rec_lock」にそろえたいので、
+        # タイマーの状態は先に写しておき、_rec_lock の中では self._lock を取らない
+        with self._lock:
+            run_st = (self._timer_start.strftime("%H:%M:%S")
+                      if self._timer_on and self._timer_start else None)
         with _rec_lock:
             rows = read_records()
             e = self._check_row(rows, idx, start, task)
             if e:
                 return _err(e)
-            rows[idx]["タスク"] = new_task
-            rows[idx]["メモ"] = (new_memo or "").strip() if isinstance(new_memo, str) else ""
+            r = rows[idx]
+            running = bool(run_st and r["終了"] == "" and r["開始"] == run_st)
+            times_given = new_start is not None or new_end is not None
+            if times_given:
+                st = _parse_hms(new_start) if new_start is not None else _parse_hms(r["開始"])
+                if st is None:
+                    return _err("開始時刻の形がおかしいです（例: 9:05）")
+                end_s = r["終了"] if new_end is None else (new_end or "").strip()
+                et = None
+                if end_s:
+                    if running:
+                        return _err("計測中の記録の終了時刻は、停止してから直してください")
+                    et = _parse_hms(end_s)
+                    if et is None:
+                        return _err("終了時刻の形がおかしいです（例: 17:30）")
+                elif r["終了"]:
+                    return _err("終了時刻を入れてください")
+                today = datetime.date.today()
+                st_dt = datetime.datetime.combine(today, st)
+                if et is not None and datetime.datetime.combine(today, et) < st_dt:
+                    return _err("終了は開始より後にしてください（日をまたぐ作業は、日ごとに分けて記録してください）")
+                if running and st_dt > datetime.datetime.now():
+                    return _err("計測中の記録の開始を、今より後にはできません")
+                st_s = st.strftime("%H:%M:%S")
+                if st_s != r["開始"] and any(j != idx and x["開始"] == st_s for j, x in enumerate(rows)):
+                    return _err(f"開始 {st_s} の記録がもうあります。1 秒でもずらしてください")
+                r["開始"] = st_s
+                if et is not None:
+                    r["終了"] = et.strftime("%H:%M:%S")
+                    r["分"] = _minutes(st_dt, datetime.datetime.combine(today, et))
+            r["タスク"] = new_task
+            r["メモ"] = (new_memo or "").strip() if isinstance(new_memo, str) else ""
+            if times_given:
+                ov = _overlaps(rows, idx)
+                if ov:
+                    warning = "「" + "」「".join(dict.fromkeys(ov)) + "」と時間が重なっています"
+                rows.sort(key=lambda x: x["開始"])     # 時刻を直したら時間順に並べ直す
             _write_all(rows)
-        if self._timer_on and self._timer_start and \
-                start == self._timer_start.strftime("%H:%M:%S") and task == self._timer_task:
-            self._timer_task = new_task
-        return _j({"ok": True})
+            new_st = r["開始"]
+        if running:
+            with self._lock:
+                if self._timer_on and self._timer_start and \
+                        self._timer_start.strftime("%H:%M:%S") == run_st:
+                    self._timer_task = new_task
+                    self._timer_start = datetime.datetime.combine(datetime.date.today(),
+                                                                  _parse_hms(new_st))
+        res = {"ok": True}
+        if warning:
+            res["warning"] = warning
+        return _j(res)
 
     def delete_record(self, idx, start, task):
         with _rec_lock:
