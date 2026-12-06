@@ -257,19 +257,26 @@ def _pid_alive(pid: int) -> bool:
     except OSError:
         return False
 
-def _port_says(msg: bytes, timeout=3.0) -> bool:
+def _port_reply(msg: bytes, timeout=3.0) -> bytes:
     try:
         with socket.create_connection(("127.0.0.1", SINGLETON_PORT), timeout=timeout) as c:
             c.settimeout(timeout)
             c.sendall(msg)
-            return c.recv(16) == b"ok"
+            return c.recv(16)
     except Exception:
-        return False
+        return b""
+
+def _port_says(msg: bytes, timeout=3.0) -> bool:
+    return _port_reply(msg, timeout) == b"ok"
+
+TIMER_MESSAGE = ("作業タイマーが動いているので、更新をやめました（何も変えていません）。"
+                 "タイマーを止めてから、もう一度試してください")
 
 def wait_launcher_closed(pid: int = None, timeout: float = 30) -> bool:
     """ランチャーが終わるのを待つ。pid が無ければ（手動で更新したとき）、終了をお願いしてから待つ。"""
     if not pid and _port_says(b"ping"):
-        _port_says(b"quit")
+        if _port_reply(b"quit") == b"busy":
+            raise UpdateError(TIMER_MESSAGE)
     end = time.time() + timeout
     while time.time() < end:
         if (pid and not _pid_alive(pid)) or (not pid and not _port_says(b"ping", 1.0)):
@@ -298,6 +305,8 @@ def wait_ready(token: str, app_dir: Path, proc=None, timeout: float = READY_TIME
         st = _read_json(pending, {}) or {}
         if st.get("token") == token and st.get("ok"):
             return True
+        if st.get("token") == token and st.get("error"):
+            return False                 # 画面の準備で失敗した
         if proc is not None and proc.poll() is not None:
             return False                 # すぐ落ちた
         time.sleep(0.5)

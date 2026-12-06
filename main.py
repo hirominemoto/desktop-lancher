@@ -847,9 +847,9 @@ class SingleInstance:
                     elif msg == b"ping":
                         conn.sendall(b"ok")
                     elif msg == b"quit" and self.on_quit:
-                        # 「ランチャーを更新.bat」から更新するとき、動いているランチャーに終わってもらう
-                        conn.sendall(b"ok")
-                        threading.Thread(target=self.on_quit, daemon=True).start()
+                        # 「ランチャーを更新.bat」から更新するとき、動いているランチャーに終わってもらう。
+                        # 作業タイマーが動いているときは断る（記録を勝手に止めない）
+                        conn.sendall(b"ok" if self.on_quit() else b"busy")
             except Exception:
                 continue
 
@@ -1156,6 +1156,14 @@ def _quit_app(api, reason: str = ""):
         except Exception as e:
             _log(f"destroy failed: {e}")
 
+def _quit_for_updater(api) -> bool:
+    """更新係からの「終わって」。作業タイマーが動いていたら断る。"""
+    if api._timer_on:
+        _log("updater asked to quit, but the work timer is running: refused")
+        return False
+    threading.Thread(target=_quit_app, args=(api, "updater"), daemon=True).start()
+    return True
+
 def _cleanup(api):
     """ウィンドウ以外の後片付け。"""
     if api._timer_on:
@@ -1197,14 +1205,18 @@ def _update_info() -> dict:
             "can_rollback": bool(backups),
             "backup_date": backups[0].name[:16].replace("_", " ") if backups else ""}
 
-def _mark_update_ready():
-    """更新係が新しい版を起動したとき、「画面の準備ができた」と知らせる。"""
+def _mark_update_ready(error=None):
+    """更新係が新しい版を起動したとき、「画面の準備ができた」（または失敗した）と知らせる。"""
     p = DATA_DIR / "update_pending.json"
     try:
         st = updater._read_json(p)
-        if st and st.get("token") and not st.get("ok"):
-            updater._write_json(p, {**st, "ok": True})
-            _log("update: marked ui ready")
+        if st and st.get("token") and not st.get("ok") and not st.get("error"):
+            if error:
+                updater._write_json(p, {**st, "error": str(error)[:300]})
+                _log(f"update: ui init failed: {error}")
+            else:
+                updater._write_json(p, {**st, "ok": True})
+                _log("update: marked ui ready")
     except Exception as e:
         _log(f"mark update ready failed: {e}")
 
@@ -1253,7 +1265,7 @@ class LauncherAPI:
         """画面の初期化が終わったら JS から呼ばれる（起動時間の記録）。"""
         self._ui_ready.set()
         _stage(f"ui ready {json.dumps(info, ensure_ascii=False) if info else ''}".strip())
-        _mark_update_ready()
+        _mark_update_ready((info or {}).get("error") if isinstance(info, dict) else None)
         return "ok"
 
     # ── アイテム ──────────────────────────────────────────────────────────────
@@ -1926,7 +1938,7 @@ def main():
     _stage("settings loaded")
 
     inst = SingleInstance(on_show=lambda: _show_window(api),
-                          on_quit=lambda: _quit_app(api, "updater"))
+                          on_quit=lambda: _quit_for_updater(api))
     state = inst.acquire()
     if state == "notified":
         _log("already running: brought existing window forward, exiting")

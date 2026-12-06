@@ -230,6 +230,17 @@ class TestRunUpdate:
         assert not r["ok"] and "何も変えていません" in r["message"]
         assert (app / "main.py").read_bytes() == old_main
 
+    def test_timer_running_changes_nothing(self, app):
+        old_main = (app / "main.py").read_bytes()
+        kw, calls, _ = fakes()
+        def closed(pid):
+            raise updater.UpdateError(updater.TIMER_MESSAGE)
+        kw["closed"] = closed
+        r = updater.run_update(app, **kw)
+        assert not r["ok"] and "作業タイマー" in r["message"]
+        assert (app / "main.py").read_bytes() == old_main
+        assert updater.list_backups(app) == []
+
     def test_requirements_change_runs_pip(self, app):
         kw, calls, _ = fakes(zip_bytes=make_zip({**RELEASE, "requirements.txt": "pywebview>=6\n"}))
         assert updater.run_update(app, **kw)["ok"]
@@ -311,6 +322,25 @@ class TestMainSide:
         p.write_text(json.dumps({"token": "t1", "ok": False}), encoding="utf-8")
         sandbox.api().ui_ready({})
         assert json.loads(p.read_text(encoding="utf-8")) == {"token": "t1", "ok": True}
+
+    def test_ui_init_error_is_not_ready(self, sandbox):
+        p = sandbox.data / "update_pending.json"
+        p.write_text(json.dumps({"token": "t1", "ok": False}), encoding="utf-8")
+        sandbox.api().ui_ready({"error": "get_items failed"})
+        st = json.loads(p.read_text(encoding="utf-8"))
+        assert not st["ok"] and "get_items" in st["error"]
+        assert updater.wait_ready("t1", sandbox.app, timeout=2) is False
+
+    def test_updater_quit_refused_while_timer_runs(self, sandbox, monkeypatch):
+        api = sandbox.api()
+        quits = []
+        monkeypatch.setattr(main, "_quit_app", lambda a, reason="": quits.append(reason))
+        api._timer_on = True
+        assert main._quit_for_updater(api) is False
+        api._timer_on = False
+        assert main._quit_for_updater(api) is True
+        import time; time.sleep(0.2)
+        assert quits == ["updater"]
 
     def test_ui_ready_without_pending_writes_nothing(self, sandbox):
         sandbox.api().ui_ready({})
