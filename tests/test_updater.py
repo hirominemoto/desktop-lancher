@@ -260,6 +260,36 @@ class TestRunUpdate:
         assert not r2["ok"] and "ありません" in r2["message"]
 
 
+# ── 同時に 2 つ動かさない ─────────────────────────────────────────────────────
+class TestLock:
+    def test_second_update_waits_its_turn(self, app):
+        assert updater.acquire_lock(app, alive=lambda pid: True)      # 1 つ目が動いている最中
+        old_main = (app / "main.py").read_bytes()
+        kw, calls, _ = fakes()
+        r = updater.run_update(app, **kw)
+        assert not r["ok"] and "ほかの更新" in r["message"]
+        assert (app / "main.py").read_bytes() == old_main
+        assert calls["launch"] == 0
+        r2 = updater.run_rollback(app, say=lambda m: None, launch=lambda d: None, closed=lambda p: True)
+        assert not r2["ok"] and "ほかの更新" in r2["message"]
+        updater.release_lock(app)
+        assert updater.run_update(app, **fakes()[0])["ok"]
+        assert not (app / "data/update.lock").exists()
+
+    def test_stale_lock_is_taken_over(self, app):
+        (app / "data/update.lock").write_text(json.dumps({"pid": 999999, "time": 0}), encoding="utf-8")
+        assert updater.acquire_lock(app, alive=lambda pid: False)
+
+    def test_old_lock_is_taken_over_even_if_pid_reused(self, app):
+        (app / "data/update.lock").write_text(json.dumps({"pid": 1, "time": 0}), encoding="utf-8")
+        assert updater.acquire_lock(app, alive=lambda pid: True)
+
+    def test_lock_released_after_failure(self, app):
+        kw, _, _ = fakes(ready_ok=False)
+        updater.run_update(app, **kw)
+        assert not (app / "data/update.lock").exists()
+
+
 # ── 画面側（main.py） ─────────────────────────────────────────────────────────
 class TestMainSide:
     def test_ui_ready_marks_pending(self, sandbox):

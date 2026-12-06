@@ -323,12 +323,59 @@ def _pip_install(app_dir: Path):
         raise UpdateError("必要な部品を入れられませんでした: " + (r.stderr or r.stdout)[-300:])
 
 
+# ── 同時に 2 つ動かさない ─────────────────────────────────────────────────────
+LOCK_STALE = 30 * 60        # これより古い印は、落ちた更新係の残りとみなす
+
+def acquire_lock(app_dir: Path, alive=None) -> bool:
+    """更新・戻しは 1 つずつ。data\\update.lock を「作れたら」自分の番。"""
+    alive = alive or _pid_alive
+    lock = Path(app_dir) / "data" / "update.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            info = _read_json(lock, {}) or {}
+            age = time.time() - float(info.get("time") or 0)
+            if info.get("pid") and alive(int(info["pid"])) and age < LOCK_STALE:
+                return False
+            try:
+                lock.unlink()          # 前の更新係が落ちて残った印
+            except FileNotFoundError:
+                pass
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            json.dump({"pid": os.getpid(), "time": time.time()}, fp)
+        return True
+    return False
+
+def release_lock(app_dir: Path):
+    lock = Path(app_dir) / "data" / "update.lock"
+    info = _read_json(lock, {}) or {}
+    if info.get("pid") == os.getpid():
+        try:
+            lock.unlink()
+        except FileNotFoundError:
+            pass
+
+BUSY_MESSAGE = "ほかの更新がまだ動いています。終わってからもう一度試してください"
+
+
 # ── 全体の流れ ───────────────────────────────────────────────────────────────
-def run_update(app_dir: Path, pid: int = None, target_sha: str = None, say=print,
-               fetch=fetch_latest, download=download_zip, launch=start_launcher,
-               ready=wait_ready, closed=wait_launcher_closed, pip=_pip_install) -> dict:
+def run_update(app_dir: Path, pid: int = None, target_sha: str = None, say=print, **kw) -> dict:
     """更新する。結果 {"ok", "message", ...} を返し、RESULT_FILE にも書く。"""
     app_dir = Path(app_dir)
+    if not acquire_lock(app_dir):
+        say(BUSY_MESSAGE)
+        return {"ok": False, "kind": "update", "message": BUSY_MESSAGE}
+    try:
+        return _run_update(app_dir, pid, target_sha, say, **kw)
+    finally:
+        release_lock(app_dir)
+
+def _run_update(app_dir: Path, pid, target_sha, say, fetch=fetch_latest, download=download_zip,
+                launch=start_launcher, ready=wait_ready, closed=wait_launcher_closed,
+                pip=_pip_install) -> dict:
     result = {"ok": False, "kind": "update", "when": datetime.datetime.now().isoformat(timespec="seconds")}
     bdir = None
     try:
@@ -391,10 +438,18 @@ def run_update(app_dir: Path, pid: int = None, target_sha: str = None, say=print
     say(result["message"])
     return result
 
-def run_rollback(app_dir: Path, pid: int = None, say=print, launch=start_launcher,
-                 closed=wait_launcher_closed) -> dict:
+def run_rollback(app_dir: Path, pid: int = None, say=print, **kw) -> dict:
     """いちばん新しい控えの版に戻す。"""
     app_dir = Path(app_dir)
+    if not acquire_lock(app_dir):
+        say(BUSY_MESSAGE)
+        return {"ok": False, "kind": "rollback", "message": BUSY_MESSAGE}
+    try:
+        return _run_rollback(app_dir, pid, say, **kw)
+    finally:
+        release_lock(app_dir)
+
+def _run_rollback(app_dir: Path, pid, say, launch=start_launcher, closed=wait_launcher_closed) -> dict:
     result = {"ok": False, "kind": "rollback", "when": datetime.datetime.now().isoformat(timespec="seconds")}
     try:
         backups = list_backups(app_dir)
