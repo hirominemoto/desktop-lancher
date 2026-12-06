@@ -684,3 +684,50 @@ test('本物のデスクトップ（読むだけ）＋設定のコピーで: 起
     await waitFor(() => a.$$('.tile .tile-icon img').length > 0, 8000, 'アイコン');
     assert.equal((await a.calls('startfile')).length, 0);
   }));
+
+// ── 更新 ─────────────────────────────────────────────────────────────────────
+test('更新: 設定で確認 → 新しい版があれば更新ボタン → 確認して更新係を起動し、ランチャーは閉じる', () => withApp({}, async a => {
+  await a.ready();
+  await a.win.showSettings();
+  await waitFor(() => a.shown('settings-dlg'), 3000, '設定');
+  assert.match(a.$('#upd-status').textContent, /まだ更新していません/);
+  assert.equal(a.$('#upd-go-btn').style.display, 'none');
+  assert.equal(a.$('#upd-back-btn').style.display, 'none');
+  a.click(a.$('#upd-check-btn'));
+  await waitFor(() => /新しい版があります/.test(a.$('#upd-status').textContent), 3000, '確認');
+  assert.match(a.$('#upd-status').textContent, /更新ボタンを追加/);
+  assert.equal(a.$('#upd-go-btn').style.display, 'flex');
+  a.click(a.$('#upd-go-btn'));
+  await waitFor(() => a.shown('cf-dlg'), 3000, '確認の窓');
+  assert.ok(!a.shown('settings-dlg'), '確認の窓が設定の後ろに隠れない');
+  a.click(a.btn('#cf-dlg', '更新する'));
+  const up = await waitFor(async () => (await a.calls('updater'))[0], 3000, '更新係');
+  assert.deepEqual(up.args.slice(-2), ['--sha', '0123abcd']);
+  await waitFor(async () => (await a.calls('quit')).length, 3000, '終了');
+}));
+
+test('更新: 最新ならボタンは出ない・つながらないときは理由を出す', () => withApp({}, async a => {
+  await a.ready();
+  await a.br.call('__write', [(await a.br.call('__info')).tmp + '/app/data/update_state.json', JSON.stringify({ sha: '0123abcd' })]);
+  await a.win.showSettings();
+  await waitFor(() => a.shown('settings-dlg'), 3000, '設定');
+  a.click(a.$('#upd-check-btn'));
+  await waitFor(() => /最新版です/.test(a.$('#upd-status').textContent), 3000, '最新');
+  assert.equal(a.$('#upd-go-btn').style.display, 'none');
+  await a.br.call('__set', [{ latest: null }]);
+  a.click(a.$('#upd-check-btn'));
+  await waitFor(() => /インターネット/.test(a.$('#upd-status').textContent), 3000, 'オフライン');
+  assert.equal(a.$('#upd-go-btn').style.display, 'none');
+}));
+
+test('更新: 前回の更新の結果を起動のあとに一度だけ知らせる', async () => {
+  await withApp({}, async a => {
+    await a.ready();
+    // 起動時の結果表示は、結果ファイルがあるときだけ。ここでは書いてから知らせ役を直接呼ぶ
+    await a.br.call('__write', [(await a.br.call('__info')).tmp + '/app/data/update_result.json',
+      JSON.stringify({ ok: false, message: '新しい版がうまく起動しなかったので、元の版に戻しました' })]);
+    await a.win.showUpdateResult();
+    assert.match(a.toast(), /元の版に戻しました/);
+    assert.deepEqual(await a.br.call('get_update_result'), '{}');
+  });
+});

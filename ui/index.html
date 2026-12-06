@@ -575,7 +575,7 @@ table.rec td.hl{color:var(--text);font-weight:600}
 
 <!-- Settings dialog -->
 <div class="overlay" id="settings-dlg" style="display:none" onclick="if(event.target===this)closeSettings()">
-  <div class="dlg" style="max-width:420px;width:90vw">
+  <div class="dlg" style="max-width:420px;width:90vw;max-height:92vh;overflow-y:auto">
     <h3><span class="ei">⚙️</span> 設定</h3>
 
     <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">ホットキー</label>
@@ -601,6 +601,26 @@ table.rec td.hl{color:var(--text);font-weight:600}
     <div style="border-top:1px solid rgba(var(--ln),.1);padding-top:14px;margin-top:14px">
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px">外したデスクトップのアイテム <span id="hidden-count"></span></div>
       <div id="hidden-list" style="max-height:120px;overflow-y:auto;font-size:12px"></div>
+    </div>
+
+    <div style="border-top:1px solid rgba(var(--ln),.1);padding-top:14px;margin-top:14px">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px">ランチャーの更新</div>
+      <div id="upd-status" style="font-size:12px;color:var(--text);line-height:1.6;margin-bottom:8px"></div>
+      <div style="display:flex;gap:6px">
+        <button class="mini-btn" id="upd-check-btn" onclick="checkUpdate()" style="font-size:12px;flex:1;justify-content:center;display:flex">
+          <span class="ei">🔄</span> 更新を確認
+        </button>
+        <button class="mini-btn" id="upd-go-btn" onclick="doUpdate()" style="font-size:12px;flex:1;justify-content:center;display:none;color:var(--ok)">
+          <span class="ei">⬆️</span> 最新版に更新
+        </button>
+      </div>
+      <button class="mini-btn" id="upd-back-btn" onclick="doRollback()" style="font-size:11px;width:100%;justify-content:center;display:none;margin-top:6px">
+        ↩ 前の版に戻す
+      </button>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">
+        更新しても、作業記録・日報・設定（data と 日報 フォルダ）はそのままです。<br>
+        更新前の版は自動で控えるので、うまく動かなければ自動で元に戻ります。
+      </div>
     </div>
 
     <div style="border-top:1px solid rgba(var(--ln),.1);padding-top:14px;margin-top:14px">
@@ -787,6 +807,7 @@ async function initApp(){
   tm.count = items.length;
   window.__startup = tm;
   try{ await api().ui_ready(tm); }catch(e){}
+  setTimeout(showUpdateResult, 800);
 }
 
 function setRecents(list){
@@ -1615,7 +1636,59 @@ async function showSettings() {
   document.getElementById('startup-chk').checked = s.startup_exists;
   updateHotkeyStatus(s);
   await loadHidden();
+  await loadUpdateInfo();
   show('settings-dlg');
+}
+
+// ── 更新 ──
+let _latestSha = null;
+function _updBase(u){
+  const now = u.sha ? `今の版: ${u.installed||''}に更新したもの` : '今の版: この仕組みでまだ更新していません';
+  return esc(now);
+}
+async function loadUpdateInfo(){
+  const u = JSON.parse(await api().get_update_info());
+  document.getElementById('upd-status').innerHTML = _updBase(u);
+  document.getElementById('upd-go-btn').style.display = _latestSha ? 'flex' : 'none';
+  const back = document.getElementById('upd-back-btn');
+  back.style.display = u.can_rollback ? 'flex' : 'none';
+  back.title = u.can_rollback ? `${u.backup_date} に控えた版に戻します` : '';
+}
+async function checkUpdate(){
+  const b = document.getElementById('upd-check-btn');
+  b.disabled = true; b.innerHTML = '<span class="ei">⏳</span> 確認中…';
+  try{
+    const r = JSON.parse(await api().check_update());
+    const el = document.getElementById('upd-status');
+    if(!r.ok){ el.innerHTML = _updBase(r)+'<br><span style="color:var(--red)">⚠ '+esc(r.error)+'</span>'; _latestSha=null; }
+    else if(r.available){
+      _latestSha = r.latest_sha;
+      el.innerHTML = _updBase(r)+'<br><b style="color:var(--ok)">✨ 新しい版があります</b>（'+esc(r.latest_date)+'）'
+        +(r.latest_about?'<br><span style="color:var(--muted)">内容: '+esc(r.latest_about)+'</span>':'');
+    } else { _latestSha=null; el.innerHTML = _updBase(r)+'<br><span style="color:var(--ok)">✓ 最新版です</span>'; }
+    document.getElementById('upd-go-btn').style.display = _latestSha ? 'flex' : 'none';
+  } finally { b.disabled=false; b.innerHTML='<span class="ei">🔄</span> 更新を確認'; }
+}
+async function doUpdate(){
+  if(!_latestSha) return;
+  closeSettings();
+  if(!await confirmBox('最新版に更新', 'ランチャーをいったん閉じて、最新版に入れ替えてから開き直します（1分ほど）。作業記録・日報・設定はそのままです。', '更新する')) return;
+  const r = JSON.parse(await api().start_update(_latestSha));
+  if(!r.ok){ toast('⚠ '+r.error); return; }
+  toast('⬆️ 更新を始めます。ランチャーが自動で開き直すまでお待ちください');
+}
+async function doRollback(){
+  closeSettings();
+  if(!await confirmBox('前の版に戻す', 'ランチャーをいったん閉じて、更新する前の版に戻してから開き直します。作業記録・日報・設定はそのままです。', '戻す')) return;
+  const r = JSON.parse(await api().start_rollback());
+  if(!r.ok){ toast('⚠ '+r.error); return; }
+  toast('↩ 前の版に戻します。ランチャーが自動で開き直すまでお待ちください');
+}
+async function showUpdateResult(){
+  try{
+    const r = JSON.parse(await api().get_update_result());
+    if(r && r.message) toast((r.ok?'✓ ':'⚠ ')+r.message);
+  }catch(e){}
 }
 
 async function loadHidden(){
