@@ -263,7 +263,7 @@ class TestRunUpdate:
 # ── 同時に 2 つ動かさない ─────────────────────────────────────────────────────
 class TestLock:
     def test_second_update_waits_its_turn(self, app):
-        assert updater.acquire_lock(app, alive=lambda pid: True)      # 1 つ目が動いている最中
+        assert updater.acquire_lock(app)                 # 1 つ目が動いている最中
         old_main = (app / "main.py").read_bytes()
         kw, calls, _ = fakes()
         r = updater.run_update(app, **kw)
@@ -274,20 +274,34 @@ class TestLock:
         assert not r2["ok"] and "ほかの更新" in r2["message"]
         updater.release_lock(app)
         assert updater.run_update(app, **fakes()[0])["ok"]
-        assert not (app / "data/update.lock").exists()
 
-    def test_stale_lock_is_taken_over(self, app):
-        (app / "data/update.lock").write_text(json.dumps({"pid": 999999, "time": 0}), encoding="utf-8")
-        assert updater.acquire_lock(app, alive=lambda pid: False)
+    def test_lock_held_by_another_process(self, app):
+        import subprocess as sp, sys, textwrap
+        code = textwrap.dedent(f"""
+            import sys, time; sys.path.insert(0, {str(Path(updater.__file__).parent)!r})
+            import updater; from pathlib import Path
+            assert updater.acquire_lock(Path({str(app)!r})); print("held", flush=True); time.sleep(30)
+        """)
+        from conftest import REAL_POPEN
+        p = REAL_POPEN([sys.executable, "-c", code], stdout=sp.PIPE, text=True)
+        try:
+            assert p.stdout.readline().strip() == "held"
+            assert not updater.acquire_lock(app)
+        finally:
+            p.kill(); p.wait()
+        assert updater.acquire_lock(app)                 # 落ちた更新係のロックは OS が外す
+        updater.release_lock(app)
 
-    def test_old_lock_is_taken_over_even_if_pid_reused(self, app):
-        (app / "data/update.lock").write_text(json.dumps({"pid": 1, "time": 0}), encoding="utf-8")
-        assert updater.acquire_lock(app, alive=lambda pid: True)
+    def test_leftover_lock_file_is_not_a_lock(self, app):
+        (app / "data/update.lock").write_text("old", encoding="utf-8")
+        assert updater.acquire_lock(app)
+        updater.release_lock(app)
 
     def test_lock_released_after_failure(self, app):
         kw, _, _ = fakes(ready_ok=False)
         updater.run_update(app, **kw)
-        assert not (app / "data/update.lock").exists()
+        assert updater.acquire_lock(app)
+        updater.release_lock(app)
 
 
 # ── 画面側（main.py） ─────────────────────────────────────────────────────────

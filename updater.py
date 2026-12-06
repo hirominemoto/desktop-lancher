@@ -324,39 +324,46 @@ def _pip_install(app_dir: Path):
 
 
 # ── 同時に 2 つ動かさない ─────────────────────────────────────────────────────
-LOCK_STALE = 30 * 60        # これより古い印は、落ちた更新係の残りとみなす
+_locks = {}                 # app_dir → 開いたままのロックファイル
 
-def acquire_lock(app_dir: Path, alive=None) -> bool:
-    """更新・戻しは 1 つずつ。data\\update.lock を「作れたら」自分の番。"""
-    alive = alive or _pid_alive
+def acquire_lock(app_dir: Path) -> bool:
+    """更新・戻しは 1 つずつ。data\\update.lock を OS の排他ロックでつかめたら自分の番。
+    更新係が落ちても OS がロックを外すので、残った印を消す必要はない。"""
+    key = str(Path(app_dir).resolve())
+    if key in _locks:
+        return False
     lock = Path(app_dir) / "data" / "update.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(2):
-        try:
-            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            info = _read_json(lock, {}) or {}
-            age = time.time() - float(info.get("time") or 0)
-            if info.get("pid") and alive(int(info["pid"])) and age < LOCK_STALE:
-                return False
-            try:
-                lock.unlink()          # 前の更新係が落ちて残った印
-            except FileNotFoundError:
-                pass
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8") as fp:
-            json.dump({"pid": os.getpid(), "time": time.time()}, fp)
-        return True
-    return False
+    fp = open(lock, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fp.seek(0)
+            msvcrt.locking(fp.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fp.close()
+        return False
+    _locks[key] = fp
+    return True
 
 def release_lock(app_dir: Path):
-    lock = Path(app_dir) / "data" / "update.lock"
-    info = _read_json(lock, {}) or {}
-    if info.get("pid") == os.getpid():
-        try:
-            lock.unlink()
-        except FileNotFoundError:
-            pass
+    fp = _locks.pop(str(Path(app_dir).resolve()), None)
+    if not fp:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fp.seek(0)
+            msvcrt.locking(fp.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    fp.close()
 
 BUSY_MESSAGE = "ほかの更新がまだ動いています。終わってからもう一度試してください"
 
