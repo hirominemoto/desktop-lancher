@@ -1609,7 +1609,9 @@ class LauncherAPI:
             r["タスク"] = new_task
             r["メモ"] = (new_memo or "").strip() if isinstance(new_memo, str) else ""
             if times_given:
-                ov = _overlaps(rows, idx, run_st, _now().time().replace(microsecond=0))
+                # 計測中の記録の開始を直したときは、直した後の開始で「計測中」を見分ける
+                ov = _overlaps(rows, idx, r["開始"] if running else run_st,
+                               _now().time().replace(microsecond=0))
                 if ov:
                     warning = "「" + "」「".join(dict.fromkeys(ov)) + "」と時間が重なっています"
                 rows.sort(key=lambda x: x["開始"])     # 時刻を直したら時間順に並べ直す

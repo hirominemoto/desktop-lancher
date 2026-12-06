@@ -1224,6 +1224,19 @@ class TestRecordEditReviewFixes:
         r = J(api.update_record(0, "08:00:00", "B", "B", "", None, "08:45"))   # 時間順で B が先頭に
         assert r["ok"] and "warning" not in r
 
+    def test_overlap_when_running_start_is_moved_back(self, sandbox, monkeypatch):
+        """計測中の開始を前にずらして、終わった記録と重なったら知らせる（Codex の指摘）"""
+        today = datetime.date.today()
+        monkeypatch.setattr(main, "_now", lambda: datetime.datetime.combine(today, datetime.time(12, 0)))
+        api = sandbox.api()
+        main._write_all([
+            {"開始": "09:00:00", "終了": "10:00:00", "分": "60", "タスク": "A", "メモ": ""},
+            {"開始": "10:00:00", "終了": "", "分": "", "タスク": "計測中の作業", "メモ": ""}])
+        api._timer_on, api._timer_task = True, "計測中の作業"
+        api._timer_start = datetime.datetime.combine(today, datetime.time(10, 0))
+        r = J(api.update_record(1, "10:00:00", "計測中の作業", "計測中の作業", "", "09:30", None))
+        assert r["ok"] and "A" in r.get("warning", "")
+
     def _open(self):
         main._write_all([
             {"開始": "09:00:00", "終了": "09:30:00", "分": "30", "タスク": "A", "メモ": ""},
